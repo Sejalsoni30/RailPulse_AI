@@ -1,26 +1,225 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg-base: #F5F5F5;
+  --bg-surface: #FFFFFF;
+  --bg-raised: #EBEBEB;
+  --bg-hover: #E2E2E2;
+  --border-subtle: #E2E2E2;
+  --border-strong: #C7C7C7;
+  --text-primary: #0A0A0A;
+  --text-secondary: #525252;
+  --text-muted: #666666;
+  --text-disabled: #A3A3A3;
+
+  --btn-primary-bg: #171717;
+  --btn-primary-fg: #FAFAFA;
+  --btn-primary-hover: #262626;
+  --btn-secondary-bg: #FFFFFF;
+  --btn-secondary-fg: #0A0A0A;
+  --btn-secondary-border: #C7C7C7;
+  --btn-secondary-hover: #F0F0F0;
+
+  --active-nav-bg: #EBEBEB;
+  --active-nav-indicator: #0A0A0A;
+  --focus-ring: #0A0A0A;
+  --link-fg: #0A0A0A;
+
+  --chart-actual: #171717;
+  --chart-predicted: #525252;
+  --chart-band: rgba(10, 10, 10, 0.14);
+  --chart-bar-primary: #171717;
+  --chart-bar-secondary: #525252;
+  --chart-bar-muted: #737373;
+  --peak-band: rgba(10, 10, 10, 0.06);
+  --flash-bg: rgba(10, 10, 10, 0.08);
+
+  --status-safe: #22C55E;
+  --status-safe-bg: rgba(34, 197, 94, 0.12);
+  --status-safe-border: rgba(34, 197, 94, 0.45);
+  --status-safe-fg: #15803D;
+
+  --status-moderate: #EAB308;
+  --status-moderate-bg: rgba(234, 179, 8, 0.14);
+  --status-moderate-border: rgba(234, 179, 8, 0.55);
+  --status-moderate-fg: #854D0E;
+
+  --status-crowded: #F97316;
+  --status-crowded-bg: rgba(249, 115, 22, 0.14);
+  --status-crowded-border: rgba(249, 115, 22, 0.5);
+  --status-crowded-fg: #9A3412;
+
+  --status-critical: #EF4444;
+  --status-critical-bg: rgba(239, 68, 68, 0.13);
+  --status-critical-border: rgba(239, 68, 68, 0.55);
+  --status-critical-fg: #B91C1C;
+
+  --line-blue: #737373;
+  --line-yellow: #8A8A8A;
+  --line-red: #525252;
+  --line-interchange: #A3A3A3;
+  --route-highlight: #0A0A0A;
+
+  --map-water: #E5E5E5;
+  --map-road: #EBEBEB;
+  --map-label: #525252;
+}
+
+.dark {
+  --bg-base: #0A0A0A;
+  --bg-surface: #121212;
+  --bg-raised: #1A1A1A;
+  --bg-hover: #222222;
+  --border-subtle: #2A2A2A;
+  --border-strong: #3F3F3F;
+  --text-primary: #F5F5F5;
+  --text-secondary: #A3A3A3;
+  --text-muted: #8A8A8A;
+  --text-disabled: #525252;
+
+  --btn-primary-bg: #FAFAFA;
+  --btn-primary-fg: #0A0A0A;
+  --btn-primary-hover: #E5E5E5;
+  --btn-secondary-bg: #1A1A1A;
+  --btn-secondary-fg: #F5F5F5;
+  --btn-secondary-border: #3F3F3F;
+  --btn-secondary-hover: #222222;
+
+  --active-nav-bg: #1A1A1A;
+  --active-nav-indicator: #FFFFFF;
+  --focus-ring: #FFFFFF;
+  --link-fg: #F5F5F5;
+
+  --chart-actual: #FAFAFA;
+  --chart-predicted: #A3A3A3;
+  --chart-band: rgba(255, 255, 255, 0.14);
+  --chart-bar-primary: #F5F5F5;
+  --chart-bar-secondary: #A3A3A3;
+  --chart-bar-muted: #8A8A8A;
+  --peak-band: rgba(255, 255, 255, 0.06);
+  --flash-bg: rgba(255, 255, 255, 0.12);
+
+  --status-safe: #22C55E;
+  --status-safe-bg: rgba(34, 197, 94, 0.14);
+  --status-safe-border: rgba(34, 197, 94, 0.4);
+  --status-safe-fg: #86EFAC;
+
+  --status-moderate: #EAB308;
+  --status-moderate-bg: rgba(234, 179, 8, 0.14);
+  --status-moderate-border: rgba(234, 179, 8, 0.45);
+  --status-moderate-fg: #FDE047;
+
+  --status-crowded: #F97316;
+  --status-crowded-bg: rgba(249, 115, 22, 0.16);
+  --status-crowded-border: rgba(249, 115, 22, 0.45);
+  --status-crowded-fg: #FDBA74;
+
+  --status-critical: #EF4444;
+  --status-critical-bg: rgba(239, 68, 68, 0.16);
+  --status-critical-border: rgba(239, 68, 68, 0.65);
+  --status-critical-fg: #FCA5A5;
+
+  --line-blue: #525252;
+  --line-yellow: #6B6B6B;
+  --line-red: #404040;
+  --line-interchange: #737373;
+  --route-highlight: #FAFAFA;
+
+  --map-water: #141414;
+  --map-road: #1F1F1F;
+  --map-label: #A3A3A3;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-bg-base: var(--bg-base);
+  --color-bg-surface: var(--bg-surface);
+  --color-bg-raised: var(--bg-raised);
+  --color-bg-hover: var(--bg-hover);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-text-disabled: var(--text-disabled);
+
+  --color-btn-primary-bg: var(--btn-primary-bg);
+  --color-btn-primary-fg: var(--btn-primary-fg);
+  --color-btn-primary-hover: var(--btn-primary-hover);
+  --color-btn-secondary-bg: var(--btn-secondary-bg);
+  --color-btn-secondary-fg: var(--btn-secondary-fg);
+  --color-btn-secondary-border: var(--btn-secondary-border);
+  --color-btn-secondary-hover: var(--btn-secondary-hover);
+
+  --color-focus-ring: var(--focus-ring);
+  --color-link-fg: var(--link-fg);
+
+  --color-status-safe: var(--status-safe);
+  --color-status-moderate: var(--status-moderate);
+  --color-status-crowded: var(--status-crowded);
+  --color-status-critical: var(--status-critical);
+
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html[data-control-room="true"] {
+  font-size: 18px;
+}
+
+html[data-control-room="true"].dark {
+  --border-subtle: #3F3F3F;
+  --text-secondary: #D4D4D4;
+}
+
+html[data-control-room="true"]:not(.dark) {
+  --border-subtle: #A3A3A3;
+  --text-secondary: #262626;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+.tabular-nums, .font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes metric-flash {
+  0% {
+    background-color: var(--flash-bg);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes critical-border-pulse {
+  0%, 100% {
+    border-color: var(--status-critical);
+  }
+  50% {
+    border-color: var(--status-critical-border);
+  }
+}
+
+.metric-updated {
+  animation: metric-flash 600ms ease-out;
+  border-radius: 0.25rem;
+}
+
+.critical-card-pulse {
+  border-color: var(--status-critical) !important;
+  animation: critical-border-pulse 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

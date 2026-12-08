@@ -1,0 +1,15 @@
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default"
+    }
+  ],
+  "apphosting": {
+    "backendId": "railpulse-ai",
+    "rootDir": "."
+  }
+}

@@ -1,36 +1,58 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# RailPulse AI — Real-Time Metro Crowd Intelligence
 
-## Getting Started
+Real-time crowd monitoring, 15–45 minute congestion forecasting, computer-vision headcount detection, Gemini multi-agent mitigation planning, and crowd-aware passenger routing for Delhi Metro (12 stations across Blue, Yellow, and Red lines).
 
-First, run the development server:
+## Architecture
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+```mermaid
+flowchart LR
+  Sim["3s Simulator / CCTV COCO-SSD"] --> Store["Unified Realtime Store (Firestore + Local Fallback)"]
+  Store --> Ops["Operator Control Room (/)"]
+  Store --> Vision["Vision & Platform Intelligence (/vision)"]
+  Store --> Forecast["Prediction Engine (/forecast)"]
+  Store --> Passenger["Public Passenger App (/passenger)"]
+  Store --> Analytics["Analytics & BigQuery (/analytics)"]
+  Forecast --> Vertex["Vertex AI Endpoint / Seasonality Fallback"]
+  Ops --> Agents["Server API: /api/agents (Gemini Multi-Agent Orchestrator)"]
+  Ops --> Announce["Server API: /api/announce (EN/HI PA Generator)"]
+  Store --> BQ["BigQuery Telemetry & Cloud Functions"]
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Quick Start
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. Copy `.env.example` to `.env.local` and populate any optional keys (`GEMINI_API_KEY`, `NEXT_PUBLIC_FIREBASE_*`, `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`, `VERTEX_AI_ENDPOINT`).
+   - When API keys are omitted, RailPulse AI runs seamlessly in **Simulated data** mode with a visible badge.
+2. Install and run:
+   ```bash
+   npm install
+   npm run dev
+   ```
+3. Run checks:
+   ```bash
+   npm run lint
+   npx tsc --noEmit
+   npm test
+   ```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Gemini Multi-Agent Prompt Templates
 
-## Learn More
+Defined in [`src/lib/agents.ts`](src/lib/agents.ts):
 
-To learn more about Next.js, take a look at the following resources:
+- **Monitoring Agent**: Inspects live headcounts, platform density (`p/m²`), and risk scores (`0–100`) to isolate top 3 congestion hotspots.
+- **Prediction Agent**: Evaluates 15–45 min crowd momentum and rush-hour curve to forecast `Crowded` (`>= 2.0 p/m²`) or `Critical` (`>= 3.5 p/m²`) breaches.
+- **Routing Agent**: Proposes interchange diversions (e.g., Mandi House ↔ Central Secretariat bypassing Rajiv Chowk).
+- **Safety Agent**: Recommends AFC gate pacing, escalator holds, marshal deployment, and bilingual EN/HI announcements for stations above risk `65`.
+- **Orchestrator**: Synthesizes specialist outputs into a plain-language plan and structured JSON action payload.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## BigQuery Schemas & Queries
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- Schemas: [`bigquery/schema.sql`](bigquery/schema.sql) (`station_readings`, `crowd_predictions`, `ai_interventions` partitioned by date)
+- Queries: [`bigquery/sample_queries.sql`](bigquery/sample_queries.sql) (7-day station congestion ranking, IST hour × day rush matrix, before/after AI intervention density delta)
 
-## Deploy on Vercel
+## 2-Minute Demo Script
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. **0:00–0:25 — Control Room Login & Live Telemetry (`/`)**: Click **Enter as Demo Operator**. Highlight the 4 KPI cards, `Live` + `Simulated data` badges, and 3-second updating station table.
+2. **0:25–0:50 — Scenario Simulator & Multi-Agent Console (`/`)**: Trigger **Morning Rush** or **Platform Emergency** in the Scenario Simulator. Watch Rajiv Chowk spike, critical alerts appear, click **Approve**, then click **Run Agents** to stream all 5 Gemini agents and inspect both Plain and JSON plans. Generate a bilingual **English / Hindi** announcement.
+3. **0:50–1:15 — Vision & Platform Intelligence (`/vision`)**: Show live COCO-SSD person bounding boxes, adjust **Platform Area (m²)** to watch density and status dynamically shift, and inspect per-platform risk & ETA cards.
+4. **1:15–1:40 — Forecasting & Analytics (`/forecast`, `/analytics`)**: Inspect 15/30/45-min confidence bands, `Next peak in X min`, the hour × day heatmap, and Before vs. After AI Intervention impact (`-38%` peak load).
+5. **1:40–2:00 — Mobile Passenger App (`/passenger`)**: Switch to a mobile viewport, plan a trip from **Hauz Khas → Noida City Centre**, compare **Fastest** vs. **Least-crowded** bypass routes on the live map, and highlight crowd-aware travel tips.
