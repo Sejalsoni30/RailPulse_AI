@@ -1,6 +1,6 @@
 "use client";
 
-import { useIsMounted } from "@/lib/store";
+import { useEffect, useRef } from "react";
 
 export function NumberFlash({
   value,
@@ -11,13 +11,20 @@ export function NumberFlash({
   formatted?: string;
   className?: string;
 }) {
-  const mounted = useIsMounted();
+  const spanRef = useRef<HTMLSpanElement | null>(null);
+  const prevRef = useRef(value);
+
+  useEffect(() => {
+    const el = spanRef.current;
+    if (!el || prevRef.current === value) return;
+    prevRef.current = value;
+    el.classList.remove("metric-updated");
+    void el.offsetWidth;
+    el.classList.add("metric-updated");
+  }, [value]);
 
   return (
-    <span
-      key={mounted ? String(value) : "initial"}
-      className={`${mounted ? "metric-updated" : ""} inline-block px-0.5 ${className}`}
-    >
+    <span ref={spanRef} className={`inline-block px-0.5 tabular-nums ${className}`}>
       {formatted ?? value}
     </span>
   );

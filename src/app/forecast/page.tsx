@@ -1,13 +1,25 @@
 "use client";
 
-import { ForecastBandChart } from "@/components/CrowdCharts";
 import { NumberFlash } from "@/components/NumberFlash";
-import { Badge, Card, StatusBadge } from "@/components/ui/primitives";
+import { Badge, Card, Skeleton, StatusBadge } from "@/components/ui/primitives";
+import { DELHI_STATIONS } from "@/data/delhi-metro";
 import { buildRushHourHeatmap, forecastStationLocal } from "@/lib/forecaster";
-import { recordPredictionWrite, useMetroStore } from "@/lib/store";
+import {
+  recordPredictionWrite,
+  useMetroZustand,
+  useSimulatorLifecycle,
+  useStationById,
+  useStationHistory,
+} from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { Clock, Flame, TrendingUp } from "lucide-react";
-import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
+import { useEffect, useMemo, useState } from "react";
+
+const ForecastBandChart = dynamic(
+  () => import("@/components/CrowdCharts").then((m) => m.ForecastBandChart),
+  { ssr: false, loading: () => <Skeleton className="h-72 w-full" /> }
+);
 
 function heatCellClasses(density: number): string {
   if (density >= 3.5) {
@@ -23,27 +35,33 @@ function heatCellClasses(density: number): string {
 }
 
 export default function ForecastPage() {
-  const store = useMetroStore();
+  useSimulatorLifecycle();
   const [selectedId, setSelectedId] = useState("rajiv-chowk");
+  const activeStation = useStationById(selectedId);
+  const history = useStationHistory(selectedId);
+  const scenario = useMetroZustand((s) => s.scenario);
+  const tickCount = useMetroZustand((s) => s.tickCount);
+  const lastTickAt = useMetroZustand((s) => s.lastTickAt);
 
   useEffect(() => {
     recordPredictionWrite();
-  }, [store.tickCount]);
+  }, [tickCount]);
 
-  const forecasts = store.stations.map((station) =>
-    forecastStationLocal(
-      station,
-      store.history[station.stationId] ?? [],
-      store.scenario,
-      store.lastTickAt ?? 1765182600000
-    )
+  const activeForecast = useMemo(() => {
+    if (!activeStation) return undefined;
+    return forecastStationLocal(
+      activeStation,
+      history,
+      scenario,
+      lastTickAt ?? 1765182600000
+    );
+  }, [activeStation, history, scenario, lastTickAt]);
+
+  const heatmap = useMemo(
+    () => buildRushHourHeatmap(activeStation && activeStation.density > 2 ? 1.2 : 1.0),
+    [activeStation]
   );
 
-  const activeForecast =
-    forecasts.find((f) => f.stationId === selectedId) ?? forecasts[0];
-  const activeStation =
-    store.stations.find((s) => s.stationId === selectedId) ?? store.stations[0];
-  const heatmap = buildRushHourHeatmap(activeStation.density > 2 ? 1.2 : 1.0);
   const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const hours = Array.from({ length: 18 }, (_, i) => i + 6);
 
@@ -60,7 +78,7 @@ export default function ForecastPage() {
         </div>
         <div className="flex items-center gap-2">
           <Badge variant="secondary">
-            {activeForecast.source === "vertex-ai" ? "Vertex AI" : "Local Seasonality Fallback"}
+            {activeForecast?.source === "vertex-ai" ? "Vertex AI" : "Local Seasonality Fallback"}
           </Badge>
           <select
             aria-label="Select station forecast"
@@ -68,8 +86,8 @@ export default function ForecastPage() {
             onChange={(e) => setSelectedId(e.target.value)}
             className="rounded-lg border border-border-strong bg-bg-raised px-3 py-2 text-sm text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg-base"
           >
-            {store.stations.map((s) => (
-              <option key={s.stationId} value={s.stationId}>
+            {DELHI_STATIONS.map((s) => (
+              <option key={s.id} value={s.id}>
                 {s.name} ({s.code})
               </option>
             ))}
@@ -77,61 +95,62 @@ export default function ForecastPage() {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="p-4">
-          <div className="flex items-center justify-between text-xs text-text-secondary">
-            <span>Next Peak Indicator</span>
-            <Flame className="h-4 w-4 text-status-crowded" aria-hidden="true" />
-          </div>
-          <div className="mt-2 font-mono tabular-nums text-xl font-bold text-text-primary">
-            Next peak in <NumberFlash value={activeForecast.nextPeakInMin ?? 15} /> min
-          </div>
-          <div className="mt-1 font-mono tabular-nums text-xs text-text-muted">
-            Est. peak {activeForecast.peakDensity.toFixed(2)} p/m²
-          </div>
-        </Card>
+      {activeForecast && (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Card className="p-4">
+              <div className="flex items-center justify-between text-xs text-text-secondary">
+                <span>Next Peak Indicator</span>
+                <Flame className="h-4 w-4 text-status-crowded" aria-hidden="true" />
+              </div>
+              <div className="mt-2 font-mono tabular-nums text-xl font-bold text-text-primary">
+                Next peak in <NumberFlash value={activeForecast.nextPeakInMin ?? 15} /> min
+              </div>
+              <div className="mt-1 font-mono tabular-nums text-xs text-text-muted">
+                Est. peak {activeForecast.peakDensity.toFixed(2)} p/m²
+              </div>
+            </Card>
 
-        {activeForecast.points.map((pt) => (
-          <Card
-            key={pt.horizonMin}
-            className={cn("p-4", pt.status === "Critical" && "critical-card-pulse")}
-          >
-            <div className="flex items-center justify-between gap-2 text-xs text-text-secondary">
-              <span className="inline-flex items-center gap-1 tabular-nums">
-                <Clock className="h-3.5 w-3.5 text-text-muted" aria-hidden="true" />+{pt.horizonMin} min forecast
+            {activeForecast.points.map((pt) => (
+              <Card
+                key={pt.horizonMin}
+                className={cn("p-4", pt.status === "Critical" && "critical-card-pulse")}
+              >
+                <div className="flex items-center justify-between gap-2 text-xs text-text-secondary">
+                  <span className="inline-flex items-center gap-1 tabular-nums">
+                    <Clock className="h-3.5 w-3.5 text-text-muted" aria-hidden="true" />+{pt.horizonMin} min forecast
+                  </span>
+                  <StatusBadge status={pt.status} />
+                </div>
+                <div className="mt-2 font-mono tabular-nums text-2xl font-bold">
+                  <NumberFlash
+                    value={pt.predictedDensity.toFixed(2)}
+                    formatted={`${pt.predictedDensity.toFixed(2)} p/m²`}
+                  />
+                </div>
+                <div className="mt-1 font-mono tabular-nums text-xs text-text-muted">
+                  {pt.predictedHeadcount} pax · {Math.round(pt.confidence * 100)}% conf
+                </div>
+              </Card>
+            ))}
+          </div>
+
+          <Card className="p-4">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="h-4 w-4 text-text-primary" aria-hidden="true" />
+                <h2 className="text-sm font-semibold">
+                  Actual vs. Predicted Density with Confidence Band — {activeForecast.stationName}
+                </h2>
+              </div>
+              <span className="text-xs text-text-muted">
+                Solid = actual · Dashed = predicted · Shaded band = confidence interval
               </span>
-              <StatusBadge status={pt.status} />
             </div>
-            <div className="mt-2 font-mono tabular-nums text-2xl font-bold">
-              <NumberFlash
-                value={pt.predictedDensity.toFixed(2)}
-                formatted={`${pt.predictedDensity.toFixed(2)} p/m²`}
-              />
-            </div>
-            <div className="mt-1 font-mono tabular-nums text-xs text-text-muted">
-              {pt.predictedHeadcount} pax · {Math.round(pt.confidence * 100)}% conf
-            </div>
+            <ForecastBandChart history={history} forecast={activeForecast} />
           </Card>
-        ))}
-      </div>
-
-      <Card className="p-4">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="h-4 w-4 text-text-primary" aria-hidden="true" />
-            <h2 className="text-sm font-semibold">
-              Actual vs. Predicted Density with Confidence Band — {activeForecast.stationName}
-            </h2>
-          </div>
-          <span className="text-xs text-text-muted">
-            Solid = actual · Dashed = predicted · Shaded band = confidence interval
-          </span>
-        </div>
-        <ForecastBandChart
-          history={store.history[selectedId] ?? []}
-          forecast={activeForecast}
-        />
-      </Card>
+        </>
+      )}
 
       <Card className="p-4 overflow-x-auto">
         <div className="mb-4 flex items-center justify-between">

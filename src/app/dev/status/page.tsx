@@ -2,7 +2,13 @@
 
 import { NumberFlash } from "@/components/NumberFlash";
 import { Badge, Button, Card } from "@/components/ui/primitives";
-import { getDevHealth, tickSimulation, useIsMounted, useMetroStore } from "@/lib/store";
+import {
+  getDevHealth,
+  tickSimulation,
+  useIsMounted,
+  useMetroZustand,
+  useSimulatorLifecycle,
+} from "@/lib/store";
 import { formatTime } from "@/lib/utils";
 import { CheckCircle2, RefreshCw, Terminal, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -19,7 +25,9 @@ const PHASES: { id: number; name: string; status: "Done" | "In progress" | "Pend
 ];
 
 export default function DevStatusPage() {
-  const store = useMetroStore();
+  useSimulatorLifecycle();
+  const tickCount = useMetroZustand((s) => s.tickCount);
+  const consoleEntries = useMetroZustand((s) => s.consoleEntries);
   const mounted = useIsMounted();
   const [serverCap, setServerCap] = useState({
     geminiConfigured: false,
@@ -97,7 +105,7 @@ export default function DevStatusPage() {
           <Badge variant={health.dataMode === "live" ? "success" : "secondary"}>
             {health.dataMode === "live" ? "Live data" : "Simulated data"}
           </Badge>
-          <Button variant="secondary" size="sm" onClick={() => tickSimulation()}>
+          <Button variant="secondary" size="sm" onClick={() => tickSimulation(true)}>
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             Force Tick
           </Button>
@@ -114,7 +122,7 @@ export default function DevStatusPage() {
             {mounted ? formatTime(health.lastTickAt) : "--:--:--"}
           </div>
           <div className="mt-1 font-mono tabular-nums text-xs text-text-muted">
-            Tick #<NumberFlash value={store.tickCount} />
+            Tick #<NumberFlash value={tickCount} />
           </div>
         </Card>
         <Card className="p-4">
@@ -202,15 +210,15 @@ export default function DevStatusPage() {
 
       <Card className="p-4">
         <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-text-secondary">
-          Last 20 Console Errors & Warnings ({store.consoleEntries.length})
+          Last 20 Console Errors & Warnings ({consoleEntries.length})
         </h2>
-        {store.consoleEntries.length === 0 ? (
+        {consoleEntries.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border-subtle p-6 text-center text-xs text-text-muted">
             No console errors or warnings recorded in this session.
           </div>
         ) : (
           <div className="space-y-2 font-mono text-xs">
-            {store.consoleEntries.map((entry) => (
+            {consoleEntries.map((entry) => (
               <div
                 key={entry.id}
                 className="flex items-start justify-between gap-4 rounded-lg border border-border-subtle bg-bg-raised px-3 py-2"

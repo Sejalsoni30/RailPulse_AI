@@ -1,11 +1,12 @@
 "use client";
 
 import { Skeleton } from "@/components/ui/primitives";
+import { downsampleHistory, useIsMounted } from "@/lib/store";
 import type { HistoryPoint } from "@/lib/simulator";
-import { useIsMounted } from "@/lib/store";
 import { readCssVar, useUiSettings } from "@/lib/theme";
 import { formatTime } from "@/lib/utils";
 import type { StationForecast } from "@/types/metro";
+import { memo, useMemo } from "react";
 import {
   Area,
   AreaChart,
@@ -25,39 +26,40 @@ import {
 function useChartPalette() {
   const { resolvedDark } = useUiSettings();
   const mounted = useIsMounted();
-  if (!mounted) {
+  return useMemo(() => {
+    if (!mounted) {
+      return {
+        actual: "var(--chart-actual)",
+        predicted: "var(--chart-predicted)",
+        band: "var(--chart-band)",
+        barPrimary: "var(--chart-bar-primary)",
+        barSecondary: "var(--chart-bar-secondary)",
+        barMuted: "var(--chart-bar-muted)",
+        peakBand: "var(--peak-band)",
+        textSecondary: "var(--text-secondary)",
+        textPrimary: "var(--text-primary)",
+        surface: "var(--bg-surface)",
+        border: "var(--border-strong)",
+      };
+    }
     return {
-      actual: "var(--chart-actual)",
-      predicted: "var(--chart-predicted)",
-      band: "var(--chart-band)",
-      barPrimary: "var(--chart-bar-primary)",
-      barSecondary: "var(--chart-bar-secondary)",
-      barMuted: "var(--chart-bar-muted)",
-      peakBand: "var(--peak-band)",
-      textSecondary: "var(--text-secondary)",
-      textPrimary: "var(--text-primary)",
-      surface: "var(--bg-surface)",
-      border: "var(--border-strong)",
-      resolvedDark,
+      actual: readCssVar("--chart-actual"),
+      predicted: readCssVar("--chart-predicted"),
+      band: readCssVar("--chart-band"),
+      barPrimary: readCssVar("--chart-bar-primary"),
+      barSecondary: readCssVar("--chart-bar-secondary"),
+      barMuted: readCssVar("--chart-bar-muted"),
+      peakBand: readCssVar("--peak-band"),
+      textSecondary: readCssVar("--text-secondary"),
+      textPrimary: readCssVar("--text-primary"),
+      surface: readCssVar("--bg-surface"),
+      border: readCssVar("--border-strong"),
+      _dark: resolvedDark,
     };
-  }
-  return {
-    actual: readCssVar("--chart-actual"),
-    predicted: readCssVar("--chart-predicted"),
-    band: readCssVar("--chart-band"),
-    barPrimary: readCssVar("--chart-bar-primary"),
-    barSecondary: readCssVar("--chart-bar-secondary"),
-    barMuted: readCssVar("--chart-bar-muted"),
-    peakBand: readCssVar("--peak-band"),
-    textSecondary: readCssVar("--text-secondary"),
-    textPrimary: readCssVar("--text-primary"),
-    surface: readCssVar("--bg-surface"),
-    border: readCssVar("--border-strong"),
-    resolvedDark,
-  };
+  }, [mounted, resolvedDark]);
 }
 
-export function ForecastBandChart({
+export const ForecastBandChart = memo(function ForecastBandChart({
   history,
   forecast,
 }: {
@@ -66,34 +68,38 @@ export function ForecastBandChart({
 }) {
   const mounted = useIsMounted();
   const palette = useChartPalette();
+
+  const bridge = useMemo(() => {
+    const trimmed = downsampleHistory(history, 300).slice(-24);
+    const actualData = trimmed.map((pt) => ({
+      label: formatTime(pt.timestamp),
+      actual: pt.density,
+      predicted: null as number | null,
+      band: null as [number, number] | null,
+    }));
+
+    const futureData =
+      forecast?.points.map((pt) => ({
+        label: `+${pt.horizonMin}m`,
+        actual: null as number | null,
+        predicted: pt.predictedDensity,
+        band: [pt.lowerDensity, pt.upperDensity] as [number, number],
+      })) ?? [];
+
+    if (actualData.length > 0 && futureData.length > 0) {
+      return [
+        ...actualData.slice(0, -1),
+        {
+          ...actualData[actualData.length - 1],
+          predicted: actualData[actualData.length - 1].actual,
+        },
+        ...futureData,
+      ];
+    }
+    return [...actualData, ...futureData];
+  }, [history, forecast]);
+
   if (!mounted) return <Skeleton className="h-72 w-full" />;
-
-  const actualData = history.slice(-10).map((pt) => ({
-    label: formatTime(pt.timestamp),
-    actual: pt.density,
-    predicted: null as number | null,
-    band: null as [number, number] | null,
-  }));
-
-  const futureData =
-    forecast?.points.map((pt) => ({
-      label: `+${pt.horizonMin}m`,
-      actual: null as number | null,
-      predicted: pt.predictedDensity,
-      band: [pt.lowerDensity, pt.upperDensity] as [number, number],
-    })) ?? [];
-
-  const bridge =
-    actualData.length > 0 && futureData.length > 0
-      ? [
-          ...actualData.slice(0, -1),
-          {
-            ...actualData[actualData.length - 1],
-            predicted: actualData[actualData.length - 1].actual,
-          },
-          ...futureData,
-        ]
-      : [...actualData, ...futureData];
 
   const peakHorizons =
     forecast?.points.filter((p) => p.predictedDensity >= 2.0).map((p) => `+${p.horizonMin}m`) ?? [];
@@ -134,6 +140,7 @@ export function ForecastBandChart({
             stroke="none"
             fill={palette.band}
             fillOpacity={1}
+            isAnimationActive={false}
           />
           <Line
             type="monotone"
@@ -141,8 +148,9 @@ export function ForecastBandChart({
             name="Actual Density"
             stroke={palette.actual}
             strokeWidth={2.5}
-            dot={{ r: 3 }}
+            dot={false}
             connectNulls={false}
+            isAnimationActive={false}
           />
           <Line
             type="monotone"
@@ -151,16 +159,17 @@ export function ForecastBandChart({
             stroke={palette.predicted}
             strokeDasharray="5 4"
             strokeWidth={2}
-            dot={{ r: 4 }}
+            dot={{ r: 3 }}
             connectNulls
+            isAnimationActive={false}
           />
         </AreaChart>
       </ResponsiveContainer>
     </div>
   );
-}
+});
 
-export function InterventionChart({
+export const InterventionChart = memo(function InterventionChart({
   data,
 }: {
   data: { time: string; beforeAiDensity: number; afterAiDensity: number }[];
@@ -194,6 +203,7 @@ export function InterventionChart({
             stroke={palette.predicted}
             strokeDasharray="5 4"
             strokeWidth={2}
+            isAnimationActive={false}
           />
           <Line
             type="monotone"
@@ -201,14 +211,15 @@ export function InterventionChart({
             name="After AI Intervention"
             stroke={palette.actual}
             strokeWidth={2.5}
+            isAnimationActive={false}
           />
         </LineChart>
       </ResponsiveContainer>
     </div>
   );
-}
+});
 
-export function BarMetricChart({
+export const BarMetricChart = memo(function BarMetricChart({
   data,
   xKey,
   yKey,
@@ -223,6 +234,7 @@ export function BarMetricChart({
 }) {
   const mounted = useIsMounted();
   const palette = useChartPalette();
+  const sliced = useMemo(() => data.slice(0, 300), [data]);
   if (!mounted) return <Skeleton className="h-64 w-full" />;
 
   const fill =
@@ -235,7 +247,7 @@ export function BarMetricChart({
   return (
     <div className="h-64 w-full">
       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-        <BarChart data={data}>
+        <BarChart data={sliced}>
           <CartesianGrid strokeDasharray="3 3" stroke={palette.border} />
           <XAxis dataKey={xKey} tick={{ fontSize: 11, fill: palette.textSecondary }} />
           <YAxis tick={{ fontSize: 11, fill: palette.textSecondary }} />
@@ -248,9 +260,15 @@ export function BarMetricChart({
               fontSize: "12px",
             }}
           />
-          <Bar dataKey={yKey} name={name} fill={fill} radius={[6, 6, 0, 0]} />
+          <Bar
+            dataKey={yKey}
+            name={name}
+            fill={fill}
+            radius={[6, 6, 0, 0]}
+            isAnimationActive={false}
+          />
         </BarChart>
       </ResponsiveContainer>
     </div>
   );
-}
+});

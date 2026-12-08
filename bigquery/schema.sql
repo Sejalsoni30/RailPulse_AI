@@ -40,3 +40,16 @@ CREATE TABLE IF NOT EXISTS `metro_telemetry.ai_interventions` (
   created_at TIMESTAMP NOT NULL
 )
 PARTITION BY DATE(created_at);
+
+CREATE TABLE IF NOT EXISTS `metro_telemetry.station_rollups_hourly` (
+  station_id STRING NOT NULL,
+  hour_bucket TIMESTAMP NOT NULL,
+  avg_density FLOAT64 NOT NULL,
+  peak_density FLOAT64 NOT NULL,
+  avg_headcount INT64 NOT NULL
+)
+PARTITION BY DATE(hour_bucket)
+CLUSTER BY station_id
+OPTIONS (
+  partition_expiration_days = 90
+);

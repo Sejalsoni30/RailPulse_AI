@@ -5,14 +5,21 @@ import { getClientEnvStatus } from "@/lib/env";
 import { getStatusColorVar } from "@/lib/metrics";
 import { setExternalStatus } from "@/lib/store";
 import { getGoogleMapStyles, readCssVar, STATUS_META, useUiSettings } from "@/lib/theme";
-import type { CrowdStatus, RouteOption, StationState } from "@/types/metro";
-import { useEffect, useRef, useState } from "react";
+import type { CrowdStatus, RouteOption, Station, StationState } from "@/types/metro";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 interface GoogleMapApi {
   maps: {
     Map: new (el: HTMLElement, opts: Record<string, unknown>) => unknown;
-    Marker: new (opts: Record<string, unknown>) => { setMap: (m: unknown) => void };
-    Polyline: new (opts: Record<string, unknown>) => { setMap: (m: unknown) => void };
+    Marker: new (opts: Record<string, unknown>) => {
+      setMap: (m: unknown) => void;
+      setIcon: (icon: unknown) => void;
+      setTitle: (t: string) => void;
+    };
+    Polyline: new (opts: Record<string, unknown>) => {
+      setMap: (m: unknown) => void;
+      setPath: (p: { lat: number; lng: number }[]) => void;
+    };
     SymbolPath: { CIRCLE: unknown };
   };
 }
@@ -40,7 +47,78 @@ function statusToCssVarName(status: CrowdStatus): string {
   }
 }
 
-export function MetroMap({
+const PROJECTED_STATIONS = DELHI_STATIONS.map((s) => ({
+  station: s,
+  pos: projectToSvg(s.lat, s.lng),
+}));
+
+const StationSvgNode = memo(function StationSvgNode({
+  station,
+  pos,
+  status,
+  isHighlighted,
+  dimmed,
+  onSelect,
+}: {
+  station: Station;
+  pos: { x: number; y: number };
+  status: CrowdStatus;
+  isHighlighted: boolean;
+  dimmed: boolean;
+  onSelect?: (id: string) => void;
+}) {
+  const fillVar = getStatusColorVar(status);
+  const isUrgent = status === "Critical" || status === "Crowded";
+  return (
+    <g
+      onClick={() => onSelect?.(station.id)}
+      opacity={dimmed ? 0.28 : 1}
+      className="cursor-pointer"
+    >
+      {status === "Critical" && (
+        <circle
+          cx={pos.x}
+          cy={pos.y}
+          r={14}
+          fill="none"
+          stroke="var(--status-critical)"
+          strokeWidth={2}
+          opacity={0.75}
+        />
+      )}
+      {isHighlighted && (
+        <circle
+          cx={pos.x}
+          cy={pos.y}
+          r={12}
+          fill="none"
+          stroke="var(--focus-ring)"
+          strokeWidth={2}
+        />
+      )}
+      <circle
+        cx={pos.x}
+        cy={pos.y}
+        r={station.isInterchange ? 8 : 6}
+        fill={fillVar}
+        stroke="var(--bg-surface)"
+        strokeWidth={2}
+      />
+      <text
+        x={pos.x}
+        y={pos.y - 12}
+        textAnchor="middle"
+        fill="var(--text-primary)"
+        fontSize={10}
+        fontWeight={isHighlighted || isUrgent ? "700" : "500"}
+      >
+        {station.code}
+      </text>
+    </g>
+  );
+});
+
+export const MetroMap = memo(function MetroMap({
   stations,
   highlightedRoute,
   onSelectStation,
@@ -52,66 +130,93 @@ export function MetroMap({
   selectedStationId?: string;
 }) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapInstanceRef = useRef<unknown>(null);
+  const markersRef = useRef<Map<string, { setIcon: (i: unknown) => void; setTitle: (t: string) => void }>>(
+    new Map()
+  );
+  const polyRef = useRef<{ setPath: (p: { lat: number; lng: number }[]) => void } | null>(null);
   const { mapsConfigured, mapsApiKey } = getClientEnvStatus();
   const [googleReady, setGoogleReady] = useState(false);
   const { resolvedDark, focusMode } = useUiSettings();
 
-  const stateById = new Map(stations.map((s) => [s.stationId, s]));
-  const highlightedIds = new Set(highlightedRoute?.stationIds ?? []);
+  const stateById = useMemo(
+    () => new Map(stations.map((s) => [s.stationId, s])),
+    [stations]
+  );
+  const highlightedIds = useMemo(
+    () => new Set(highlightedRoute?.stationIds ?? []),
+    [highlightedRoute]
+  );
 
   useEffect(() => {
     if (!mapsConfigured || !mapsApiKey || !mapContainerRef.current) return;
     const win = window as unknown as { google?: GoogleMapApi };
     const scriptId = "google-maps-js";
 
-    const renderMap = () => {
+    const updateGoogleMap = () => {
       if (!win.google?.maps || !mapContainerRef.current) return;
       const g = win.google.maps;
-      const localStateById = new Map(stations.map((s) => [s.stationId, s]));
-      const localHighlightedIds = new Set(highlightedRoute?.stationIds ?? []);
-      const map = new g.Map(mapContainerRef.current, {
-        center: { lat: 28.6328, lng: 77.2197 },
-        zoom: 11,
-        disableDefaultUI: true,
-        styles: getGoogleMapStyles(),
-      });
+      if (!mapInstanceRef.current) {
+        mapInstanceRef.current = new g.Map(mapContainerRef.current, {
+          center: { lat: 28.6328, lng: 77.2197 },
+          zoom: 11,
+          disableDefaultUI: true,
+          styles: getGoogleMapStyles(),
+        });
+      }
 
       const strokeCol = readCssVar("--bg-base");
       const routeCol = readCssVar("--route-highlight");
 
       DELHI_STATIONS.forEach((st) => {
-        const live = localStateById.get(st.id);
+        const live = stateById.get(st.id);
         const status: CrowdStatus = live?.status ?? "Safe";
         const color = readCssVar(statusToCssVarName(status));
         const dimmed =
           focusMode &&
           status !== "Critical" &&
           status !== "Crowded" &&
-          !localHighlightedIds.has(st.id);
+          !highlightedIds.has(st.id);
 
-        new g.Marker({
-          position: { lat: st.lat, lng: st.lng },
-          map,
-          title: `${st.name} (${live?.density.toFixed(2) ?? "--"} p/m²)`,
-          icon: {
-            path: g.SymbolPath.CIRCLE,
-            scale: localHighlightedIds.has(st.id) ? 10 : 7,
-            fillColor: color,
-            fillOpacity: dimmed ? 0.25 : 0.95,
-            strokeColor: strokeCol,
-            strokeWeight: 2,
-          },
-        });
+        const icon = {
+          path: g.SymbolPath.CIRCLE,
+          scale: highlightedIds.has(st.id) ? 10 : 7,
+          fillColor: color,
+          fillOpacity: dimmed ? 0.25 : 0.95,
+          strokeColor: strokeCol,
+          strokeWeight: 2,
+        };
+        const title = `${st.name} (${live?.density.toFixed(2) ?? "--"} p/m²)`;
+
+        const existing = markersRef.current.get(st.id);
+        if (existing) {
+          existing.setIcon(icon);
+          existing.setTitle(title);
+        } else {
+          const marker = new g.Marker({
+            position: { lat: st.lat, lng: st.lng },
+            map: mapInstanceRef.current,
+            title,
+            icon,
+          });
+          markersRef.current.set(st.id, marker);
+        }
       });
 
-      if (highlightedRoute && highlightedRoute.stationIds.length >= 2) {
-        const path = highlightedRoute.stationIds
-          .map((id) => DELHI_STATIONS.find((s) => s.id === id))
-          .filter(Boolean)
-          .map((s) => ({ lat: s!.lat, lng: s!.lng }));
-        new g.Polyline({
+      const path =
+        highlightedRoute && highlightedRoute.stationIds.length >= 2
+          ? highlightedRoute.stationIds
+              .map((id) => DELHI_STATIONS.find((s) => s.id === id))
+              .filter(Boolean)
+              .map((s) => ({ lat: s!.lat, lng: s!.lng }))
+          : [];
+
+      if (polyRef.current) {
+        polyRef.current.setPath(path);
+      } else if (path.length >= 2) {
+        polyRef.current = new g.Polyline({
           path,
-          map,
+          map: mapInstanceRef.current,
           strokeColor: routeCol,
           strokeOpacity: 0.95,
           strokeWeight: 4,
@@ -123,7 +228,7 @@ export function MetroMap({
     };
 
     if (win.google?.maps) {
-      renderMap();
+      updateGoogleMap();
       return;
     }
 
@@ -132,15 +237,15 @@ export function MetroMap({
       script.id = scriptId;
       script.src = `https://maps.googleapis.com/maps/api/js?key=${mapsApiKey}`;
       script.async = true;
-      script.onload = renderMap;
+      script.onload = updateGoogleMap;
       document.head.appendChild(script);
     }
-  }, [mapsConfigured, mapsApiKey, highlightedRoute, stations, resolvedDark, focusMode]);
+  }, [mapsConfigured, mapsApiKey, highlightedRoute, stateById, highlightedIds, resolvedDark, focusMode]);
 
   const statuses: CrowdStatus[] = ["Safe", "Moderate", "Crowded", "Critical"];
 
   return (
-    <div className="rounded-xl border border-border-subtle bg-bg-surface p-4">
+    <div className="rounded-xl border border-border-subtle bg-bg-surface p-4 min-h-[360px]">
       {mapsConfigured && googleReady ? (
         <div
           ref={mapContainerRef}
@@ -162,11 +267,9 @@ export function MetroMap({
             aria-label="Delhi Metro congestion network map"
           >
             {DELHI_EDGES.map((edge) => {
-              const fromSt = DELHI_STATIONS.find((s) => s.id === edge.from);
-              const toSt = DELHI_STATIONS.find((s) => s.id === edge.to);
+              const fromSt = PROJECTED_STATIONS.find((s) => s.station.id === edge.from);
+              const toSt = PROJECTED_STATIONS.find((s) => s.station.id === edge.to);
               if (!fromSt || !toSt) return null;
-              const p1 = projectToSvg(fromSt.lat, fromSt.lng);
-              const p2 = projectToSvg(toSt.lat, toSt.lng);
               const isRouteEdge =
                 highlightedRoute &&
                 highlightedRoute.stationIds.some(
@@ -186,10 +289,10 @@ export function MetroMap({
               return (
                 <line
                   key={`${edge.from}-${edge.to}`}
-                  x1={p1.x}
-                  y1={p1.y}
-                  x2={p2.x}
-                  y2={p2.y}
+                  x1={fromSt.pos.x}
+                  y1={fromSt.pos.y}
+                  x2={toSt.pos.x}
+                  y2={toSt.pos.y}
                   stroke={stroke}
                   strokeWidth={isRouteEdge ? 4.5 : 2}
                   strokeDasharray={edge.line === "Interchange" && !isRouteEdge ? "4 4" : undefined}
@@ -198,62 +301,24 @@ export function MetroMap({
               );
             })}
 
-            {DELHI_STATIONS.map((st) => {
-              const pos = projectToSvg(st.lat, st.lng);
-              const live = stateById.get(st.id);
+            {PROJECTED_STATIONS.map(({ station, pos }) => {
+              const live = stateById.get(station.id);
               const status: CrowdStatus = live?.status ?? "Safe";
-              const fillVar = getStatusColorVar(status);
-              const isHighlighted = highlightedIds.has(st.id) || selectedStationId === st.id;
+              const isHighlighted =
+                highlightedIds.has(station.id) || selectedStationId === station.id;
               const isUrgent = status === "Critical" || status === "Crowded";
               const dimmed = focusMode && !isUrgent && !isHighlighted;
 
               return (
-                <g
-                  key={st.id}
-                  onClick={() => onSelectStation?.(st.id)}
-                  opacity={dimmed ? 0.28 : 1}
-                  className="cursor-pointer"
-                >
-                  {status === "Critical" && (
-                    <circle
-                      cx={pos.x}
-                      cy={pos.y}
-                      r={14}
-                      fill="none"
-                      stroke="var(--status-critical)"
-                      strokeWidth={2}
-                      opacity={0.75}
-                    />
-                  )}
-                  {isHighlighted && (
-                    <circle
-                      cx={pos.x}
-                      cy={pos.y}
-                      r={12}
-                      fill="none"
-                      stroke="var(--focus-ring)"
-                      strokeWidth={2}
-                    />
-                  )}
-                  <circle
-                    cx={pos.x}
-                    cy={pos.y}
-                    r={st.isInterchange ? 8 : 6}
-                    fill={fillVar}
-                    stroke="var(--bg-surface)"
-                    strokeWidth={2}
-                  />
-                  <text
-                    x={pos.x}
-                    y={pos.y - 12}
-                    textAnchor="middle"
-                    fill="var(--text-primary)"
-                    fontSize={10}
-                    fontWeight={isHighlighted || isUrgent ? "700" : "500"}
-                  >
-                    {st.code}
-                  </text>
-                </g>
+                <StationSvgNode
+                  key={station.id}
+                  station={station}
+                  pos={pos}
+                  status={status}
+                  isHighlighted={isHighlighted}
+                  dimmed={dimmed}
+                  onSelect={onSelectStation}
+                />
               );
             })}
           </svg>
@@ -281,4 +346,4 @@ export function MetroMap({
       </div>
     </div>
   );
-}
+});

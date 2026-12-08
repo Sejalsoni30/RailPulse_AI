@@ -1,15 +1,25 @@
 "use client";
 
-import { BarMetricChart, InterventionChart } from "@/components/CrowdCharts";
-import { Badge, Card } from "@/components/ui/primitives";
+import { Badge, Card, Skeleton } from "@/components/ui/primitives";
 import {
   getBeforeAfterIntervention,
   getBusiestStations,
   getHistoricalTrends,
   getPeakHourDistribution,
 } from "@/lib/analytics";
-import { useMetroStore } from "@/lib/store";
+import { useStationsList } from "@/lib/store";
 import { BarChart3, Database } from "lucide-react";
+import dynamic from "next/dynamic";
+import { useMemo } from "react";
+
+const InterventionChart = dynamic(
+  () => import("@/components/CrowdCharts").then((m) => m.InterventionChart),
+  { ssr: false, loading: () => <Skeleton className="h-64 w-full" /> }
+);
+const BarMetricChart = dynamic(
+  () => import("@/components/CrowdCharts").then((m) => m.BarMetricChart),
+  { ssr: false, loading: () => <Skeleton className="h-64 w-full" /> }
+);
 
 const SAMPLE_SQL_PREVIEW = `SELECT station_name, ROUND(AVG(density_p_sqm), 2) AS avg_density,
   MAX(headcount) AS peak_headcount
@@ -19,11 +29,11 @@ GROUP BY station_name
 ORDER BY avg_density DESC;`;
 
 export default function AnalyticsPage() {
-  const store = useMetroStore();
-  const weekly = getHistoricalTrends();
-  const peaks = getPeakHourDistribution();
-  const busiest = getBusiestStations(store.stations);
-  const intervention = getBeforeAfterIntervention();
+  const stations = useStationsList();
+  const weekly = useMemo(() => getHistoricalTrends(), []);
+  const peaks = useMemo(() => getPeakHourDistribution(), []);
+  const busiest = useMemo(() => getBusiestStations(stations), [stations]);
+  const intervention = useMemo(() => getBeforeAfterIntervention(), []);
 
   return (
     <div className="space-y-6">

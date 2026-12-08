@@ -1,17 +1,12 @@
 "use client";
 
 import { useIsMounted } from "@/lib/store";
-import type { AgentRole, CrowdStatus } from "@/types/metro";
+import type { CrowdStatus } from "@/types/metro";
 import {
   AlertCircle,
   AlertTriangle,
-  Bot,
   CheckCircle2,
-  Compass,
-  Eye,
   OctagonAlert,
-  ShieldAlert,
-  TrendingUp,
 } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
 
@@ -190,55 +185,6 @@ export const STATUS_META: Record<
       backgroundColor: "var(--status-critical-bg)",
       borderColor: "var(--status-critical-border)",
       color: "var(--status-critical-fg)",
-    },
-  },
-};
-
-export const AGENT_ROLE_META: Record<
-  AgentRole,
-  {
-    icon: typeof Bot;
-    style: { backgroundColor: string; borderColor: string; color: string };
-  }
-> = {
-  Monitoring: {
-    icon: Eye,
-    style: {
-      backgroundColor: "var(--bg-surface)",
-      borderColor: "var(--border-strong)",
-      color: "var(--text-primary)",
-    },
-  },
-  Prediction: {
-    icon: TrendingUp,
-    style: {
-      backgroundColor: "var(--bg-surface)",
-      borderColor: "var(--border-strong)",
-      color: "var(--text-primary)",
-    },
-  },
-  Routing: {
-    icon: Compass,
-    style: {
-      backgroundColor: "var(--bg-surface)",
-      borderColor: "var(--border-strong)",
-      color: "var(--text-primary)",
-    },
-  },
-  Safety: {
-    icon: ShieldAlert,
-    style: {
-      backgroundColor: "var(--bg-surface)",
-      borderColor: "var(--border-strong)",
-      color: "var(--text-primary)",
-    },
-  },
-  Orchestrator: {
-    icon: Bot,
-    style: {
-      backgroundColor: "var(--btn-primary-bg)",
-      borderColor: "var(--btn-primary-bg)",
-      color: "var(--btn-primary-fg)",
     },
   },
 };

@@ -191,9 +191,11 @@ body {
 @keyframes metric-flash {
   0% {
     background-color: var(--flash-bg);
+    opacity: 0.78;
   }
   100% {
     background-color: transparent;
+    opacity: 1;
   }
 }
 
@@ -209,6 +211,7 @@ body {
 .metric-updated {
   animation: metric-flash 600ms ease-out;
   border-radius: 0.25rem;
+  will-change: opacity;
 }
 
 .critical-card-pulse {

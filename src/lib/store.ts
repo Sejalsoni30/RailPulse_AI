@@ -2,6 +2,7 @@
 
 import { DELHI_STATIONS } from "@/data/delhi-metro";
 import { getClientEnvStatus } from "@/lib/env";
+import { batchWriteTelemetryTick } from "@/lib/firebase";
 import {
   buildScenarioAlert,
   buildThresholdAlert,
@@ -20,9 +21,13 @@ import type {
   StationState,
 } from "@/types/metro";
 import { useEffect, useSyncExternalStore } from "react";
+import { create } from "zustand";
 
-interface StoreState {
+export interface StoreState {
   stations: StationState[];
+  stationsById: Record<string, StationState>;
+  stationIds: string[];
+  criticalBannerText: string;
   history: Record<string, HistoryPoint[]>;
   alerts: AlertItem[];
   agentMessages: AgentMessage[];
@@ -48,12 +53,44 @@ interface StoreState {
 const FIVE_MIN_MS = 5 * 60 * 1000;
 const ONE_MIN_MS = 60 * 1000;
 const INITIAL_TS = 1765182600000;
+const MAX_LOG_ITEMS = 100;
+const MAX_HISTORY_POINTS = 300;
+const CACHE_KEY = "railpulse-offline-cache-v1";
+const EMPTY_HISTORY: HistoryPoint[] = [];
 
-let state: StoreState = createInitialState();
-const listeners = new Set<() => void>();
 const tickTimestamps: number[] = [];
 let simInterval: ReturnType<typeof setInterval> | null = null;
 let consolePatched = false;
+let lastUiFlushAt = 0;
+
+function indexStations(list: StationState[]): Record<string, StationState> {
+  const map: Record<string, StationState> = {};
+  for (const s of list) map[s.stationId] = s;
+  return map;
+}
+
+function computeCriticalBanner(list: StationState[]): string {
+  return list
+    .filter((st) => st.status === "Critical")
+    .map((st) => `${st.name} (${st.density.toFixed(2)} p/m²)`)
+    .join(" · ");
+}
+
+export function downsampleHistory(points: HistoryPoint[], maxPoints = MAX_HISTORY_POINTS): HistoryPoint[] {
+  if (points.length <= maxPoints) return points;
+  const step = points.length / maxPoints;
+  const sampled: HistoryPoint[] = [];
+  for (let i = 0; i < maxPoints - 1; i++) {
+    sampled.push(points[Math.floor(i * step)]);
+  }
+  sampled.push(points[points.length - 1]);
+  return sampled;
+}
+
+function pruneWindow(arr: number[], windowMs: number, now: number): number[] {
+  const cutoff = now - windowMs;
+  return arr.filter((t) => t >= cutoff);
+}
 
 function createInitialState(): StoreState {
   const now = INITIAL_TS;
@@ -67,6 +104,9 @@ function createInitialState(): StoreState {
 
   return {
     stations: initialStations,
+    stationsById: indexStations(initialStations),
+    stationIds: DELHI_STATIONS.map((s) => s.id),
+    criticalBannerText: computeCriticalBanner(initialStations),
     history: seedInitialHistory("normal", now),
     alerts: initialAlerts,
     agentMessages: [],
@@ -90,14 +130,7 @@ function createInitialState(): StoreState {
   };
 }
 
-function emit() {
-  listeners.forEach((listener) => listener());
-}
-
-function pruneWindow(arr: number[], windowMs: number, now: number): number[] {
-  const cutoff = now - windowMs;
-  return arr.filter((t) => t >= cutoff);
-}
+export const useMetroZustand = create<StoreState>()(() => createInitialState());
 
 function patchConsoleCapture() {
   if (consolePatched || typeof window === "undefined") return;
@@ -116,11 +149,11 @@ function patchConsoleCapture() {
       message,
       timestamp: Date.now(),
     };
-    state = {
-      ...state,
-      consoleEntries: [entry, ...state.consoleEntries].slice(0, 20),
-    };
-    queueMicrotask(emit);
+    queueMicrotask(() => {
+      useMetroZustand.setState((s) => ({
+        consoleEntries: [entry, ...s.consoleEntries].slice(0, 20),
+      }));
+    });
   };
 
   console.error = (...args: unknown[]) => {
@@ -133,32 +166,57 @@ function patchConsoleCapture() {
   };
 }
 
-export function tickSimulation() {
+function hydrateOfflineCache() {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = window.localStorage.getItem(CACHE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as {
+      stations?: StationState[];
+      alerts?: AlertItem[];
+    };
+    if (Array.isArray(parsed.stations) && parsed.stations.length === DELHI_STATIONS.length) {
+      useMetroZustand.setState({
+        stations: parsed.stations,
+        stationsById: indexStations(parsed.stations),
+        criticalBannerText: computeCriticalBanner(parsed.stations),
+        alerts: Array.isArray(parsed.alerts) ? parsed.alerts.slice(0, MAX_LOG_ITEMS) : [],
+      });
+    }
+  } catch {}
+}
+
+export function tickSimulation(force = false) {
   const now = Date.now();
+  if (!force && now - lastUiFlushAt < 1000) return;
+  lastUiFlushAt = now;
+
+  const state = useMetroZustand.getState();
   const nextTick = state.tickCount + 1;
-  const prevById = new Map(state.stations.map((s) => [s.stationId, s]));
   const nextStations = DELHI_STATIONS.map((station, idx) =>
     generateStationTick(
       station,
       idx,
       nextTick,
       state.scenario,
-      prevById.get(station.id),
+      state.stationsById[station.id],
       now
     )
   );
 
   const nextHistory: Record<string, HistoryPoint[]> = { ...state.history };
   for (const s of nextStations) {
-    const prevList = nextHistory[s.stationId] ?? [];
-    nextHistory[s.stationId] = [
-      ...prevList.slice(-39),
-      { timestamp: now, headcount: s.headcount, density: s.density },
-    ];
+    const prevList = nextHistory[s.stationId] ?? EMPTY_HISTORY;
+    nextHistory[s.stationId] = downsampleHistory(
+      [...prevList, { timestamp: now, headcount: s.headcount, density: s.density }],
+      MAX_HISTORY_POINTS
+    );
   }
 
   let nextAlerts = state.alerts;
   let alertWrites = pruneWindow(state.writeTimestamps.alerts, FIVE_MIN_MS, now);
+  const newAlerts: AlertItem[] = [];
+
   if (nextTick % 4 === 0) {
     const candidates = nextStations
       .filter((s) => s.status === "Critical" || s.status === "Crowded")
@@ -174,7 +232,8 @@ export function tickSimulation() {
       if (!alreadyRecent) {
         const created = buildThresholdAlert(top, now);
         if (created) {
-          nextAlerts = [created, ...state.alerts].slice(0, 30);
+          newAlerts.push(created);
+          nextAlerts = [created, ...state.alerts].slice(0, MAX_LOG_ITEMS);
           alertWrites = [...alertWrites, now];
         }
       }
@@ -191,9 +250,10 @@ export function tickSimulation() {
     now,
   ];
 
-  state = {
-    ...state,
+  useMetroZustand.setState({
     stations: nextStations,
+    stationsById: indexStations(nextStations),
+    criticalBannerText: computeCriticalBanner(nextStations),
     history: nextHistory,
     alerts: nextAlerts,
     tickCount: nextTick,
@@ -206,36 +266,72 @@ export function tickSimulation() {
       alerts: alertWrites,
       agentMessages: pruneWindow(state.writeTimestamps.agentMessages, FIVE_MIN_MS, now),
     },
-  };
-  emit();
+  });
+
+  if (nextTick % 5 === 0 && typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(
+        CACHE_KEY,
+        JSON.stringify({ stations: nextStations, alerts: nextAlerts.slice(0, 20) })
+      );
+    } catch {}
+  }
+
+  if (state.firebaseConnected) {
+    void batchWriteTelemetryTick(nextStations, newAlerts);
+  }
 }
 
 export function startSimulator() {
   if (typeof window === "undefined") return;
   patchConsoleCapture();
   if (!simInterval) {
-    tickSimulation();
+    hydrateOfflineCache();
+    tickSimulation(true);
     simInterval = setInterval(() => {
-      tickSimulation();
+      if (!document.hidden) {
+        tickSimulation();
+      }
     }, 3000);
   }
 }
 
+export function applyExternalStations(incoming: StationState[]) {
+  if (incoming.length === 0) return;
+  const now = Date.now();
+  useMetroZustand.setState((s) => {
+    const mergedById = { ...s.stationsById };
+    for (const st of incoming) mergedById[st.stationId] = st;
+    const mergedList = s.stationIds.map((id) => mergedById[id]).filter(Boolean);
+    return {
+      stationsById: mergedById,
+      stations: mergedList,
+      criticalBannerText: computeCriticalBanner(mergedList),
+      lastTickAt: now,
+    };
+  });
+}
+
+export function applyExternalAlerts(incoming: AlertItem[]) {
+  useMetroZustand.setState({
+    alerts: incoming.slice(0, MAX_LOG_ITEMS),
+  });
+}
+
 export function setScenario(scenario: ScenarioId) {
   const now = Date.now();
-  state = { ...state, scenario };
   const scenarioAlert = buildScenarioAlert(scenario, now);
-  if (scenarioAlert) {
-    state = {
-      ...state,
-      alerts: [scenarioAlert, ...state.alerts].slice(0, 30),
-      writeTimestamps: {
-        ...state.writeTimestamps,
-        alerts: [...state.writeTimestamps.alerts, now],
-      },
-    };
-  }
-  tickSimulation();
+  useMetroZustand.setState((s) => ({
+    scenario,
+    alerts: scenarioAlert ? [scenarioAlert, ...s.alerts].slice(0, MAX_LOG_ITEMS) : s.alerts,
+    writeTimestamps: scenarioAlert
+      ? {
+          ...s.writeTimestamps,
+          alerts: [...s.writeTimestamps.alerts, now],
+        }
+      : s.writeTimestamps,
+  }));
+  tickSimulation(true);
 }
 
 export function updateAlertAction(
@@ -243,50 +339,42 @@ export function updateAlertAction(
   status: AlertActionStatus,
   operatorNote?: string
 ) {
-  state = {
-    ...state,
-    alerts: state.alerts.map((a) =>
+  useMetroZustand.setState((s) => ({
+    alerts: s.alerts.map((a) =>
       a.id === alertId ? { ...a, status, operatorNote: operatorNote ?? a.operatorNote } : a
     ),
-  };
-  emit();
+  }));
 }
 
 export function recordPredictionWrite() {
   const now = Date.now();
-  state = {
-    ...state,
+  useMetroZustand.setState((s) => ({
     writeTimestamps: {
-      ...state.writeTimestamps,
-      predictions: [...pruneWindow(state.writeTimestamps.predictions, FIVE_MIN_MS, now), now],
+      ...s.writeTimestamps,
+      predictions: [...pruneWindow(s.writeTimestamps.predictions, FIVE_MIN_MS, now), now],
     },
-  };
-  emit();
+  }));
 }
 
 export function appendAgentMessages(messages: AgentMessage[], plan?: AgentPlan) {
   const now = Date.now();
-  state = {
-    ...state,
-    agentMessages: [...state.agentMessages, ...messages].slice(-60),
-    agentPlans: plan ? [plan, ...state.agentPlans].slice(0, 12) : state.agentPlans,
+  useMetroZustand.setState((s) => ({
+    agentMessages: [...s.agentMessages, ...messages].slice(-MAX_LOG_ITEMS),
+    agentPlans: plan ? [plan, ...s.agentPlans].slice(0, 20) : s.agentPlans,
     writeTimestamps: {
-      ...state.writeTimestamps,
+      ...s.writeTimestamps,
       agentMessages: [
-        ...pruneWindow(state.writeTimestamps.agentMessages, FIVE_MIN_MS, now),
+        ...pruneWindow(s.writeTimestamps.agentMessages, FIVE_MIN_MS, now),
         ...messages.map(() => now),
       ],
     },
-  };
-  emit();
+  }));
 }
 
 export function updatePlanStatus(runId: string, status: AlertActionStatus) {
-  state = {
-    ...state,
-    agentPlans: state.agentPlans.map((p) => (p.runId === runId ? { ...p, status } : p)),
-  };
-  emit();
+  useMetroZustand.setState((s) => ({
+    agentPlans: s.agentPlans.map((p) => (p.runId === runId ? { ...p, status } : p)),
+  }));
 }
 
 export function setExternalStatus(partial: {
@@ -295,13 +383,11 @@ export function setExternalStatus(partial: {
   mapsLoaded?: boolean;
   listenerActive?: boolean;
 }) {
-  state = { ...state, ...partial };
-  emit();
+  useMetroZustand.setState(partial);
 }
 
 export function setOperatorUser(user: StoreState["operatorUser"]) {
-  state = { ...state, operatorUser: user };
-  emit();
+  useMetroZustand.setState({ operatorUser: user });
 }
 
 export function getDevHealth(serverCapabilities?: {
@@ -309,6 +395,7 @@ export function getDevHealth(serverCapabilities?: {
   geminiReachable: boolean;
   vertexConfigured: boolean;
 }): DevHealth {
+  const state = useMetroZustand.getState();
   const clientEnv = getClientEnvStatus();
   const now = state.lastTickAt ?? INITIAL_TS;
   const readings = pruneWindow(state.writeTimestamps.readings, FIVE_MIN_MS, now).length;
@@ -340,15 +427,6 @@ export function getDevHealth(serverCapabilities?: {
   };
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-function getSnapshot() {
-  return state;
-}
-
 const emptySubscribe = () => () => {};
 
 export function useIsMounted(): boolean {
@@ -359,9 +437,54 @@ export function useIsMounted(): boolean {
   );
 }
 
-export function useMetroStore(): StoreState {
+export function useSimulatorLifecycle() {
   useEffect(() => {
     startSimulator();
   }, []);
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export function useMetroStore(): StoreState {
+  useSimulatorLifecycle();
+  return useMetroZustand();
+}
+
+export function useStationById(stationId: string): StationState | undefined {
+  useSimulatorLifecycle();
+  return useMetroZustand((s) => s.stationsById[stationId]);
+}
+
+export function useStationHistory(stationId: string): HistoryPoint[] {
+  return useMetroZustand((s) => s.history[stationId] ?? EMPTY_HISTORY);
+}
+
+export function useStationsList(): StationState[] {
+  useSimulatorLifecycle();
+  return useMetroZustand((s) => s.stations);
+}
+
+export function useAlertsSlice() {
+  useSimulatorLifecycle();
+  return useMetroZustand((s) => s.alerts);
+}
+
+export function useAgentSlice() {
+  useSimulatorLifecycle();
+  const messages = useMetroZustand((s) => s.agentMessages);
+  const plans = useMetroZustand((s) => s.agentPlans);
+  const scenario = useMetroZustand((s) => s.scenario);
+  return { messages, plans, scenario };
+}
+
+export function useShellTelemetry() {
+  useSimulatorLifecycle();
+  const operatorUser = useMetroZustand((s) => s.operatorUser);
+  const criticalBannerText = useMetroZustand((s) => s.criticalBannerText);
+  return { operatorUser, criticalBannerText };
+}
+
+export function useTickConnection() {
+  const lastTickAt = useMetroZustand((s) => s.lastTickAt);
+  const listenerActive = useMetroZustand((s) => s.listenerActive);
+  const firebaseConnected = useMetroZustand((s) => s.firebaseConnected);
+  return { lastTickAt, listenerActive, firebaseConnected };
 }

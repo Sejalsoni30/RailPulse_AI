@@ -2,18 +2,26 @@
 
 import { Badge, Button, Card } from "@/components/ui/primitives";
 import { SCENARIOS } from "@/data/delhi-metro";
-import { setScenario, useMetroStore } from "@/lib/store";
+import { setScenario, useMetroZustand } from "@/lib/store";
 import type { ScenarioId } from "@/types/metro";
 import { Flame, Zap } from "lucide-react";
+import { memo, useCallback } from "react";
 
-export function ScenarioBar({ onScenarioTriggered }: { onScenarioTriggered?: (id: ScenarioId) => void }) {
-  const store = useMetroStore();
-  const active = SCENARIOS.find((s) => s.id === store.scenario);
+export const ScenarioBar = memo(function ScenarioBar({
+  onScenarioTriggered,
+}: {
+  onScenarioTriggered?: (id: ScenarioId) => void;
+}) {
+  const scenario = useMetroZustand((s) => s.scenario);
+  const active = SCENARIOS.find((s) => s.id === scenario);
 
-  const handleSelect = (id: ScenarioId) => {
-    setScenario(id);
-    onScenarioTriggered?.(id);
-  };
+  const handleSelect = useCallback(
+    (id: ScenarioId) => {
+      setScenario(id);
+      onScenarioTriggered?.(id);
+    },
+    [onScenarioTriggered]
+  );
 
   return (
     <Card className="p-4">
@@ -21,7 +29,7 @@ export function ScenarioBar({ onScenarioTriggered }: { onScenarioTriggered?: (id
         <div className="flex items-center gap-2">
           <Zap className="h-4 w-4 text-text-primary" aria-hidden="true" />
           <h2 className="text-sm font-semibold">Scenario Simulator</h2>
-          {store.scenario !== "normal" && (
+          {scenario !== "normal" && (
             <Badge variant="danger">
               <Flame className="h-3 w-3" aria-hidden="true" />
               {active?.label}
@@ -32,7 +40,7 @@ export function ScenarioBar({ onScenarioTriggered }: { onScenarioTriggered?: (id
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         {SCENARIOS.map((sc) => {
-          const isCurrent = store.scenario === sc.id;
+          const isCurrent = scenario === sc.id;
           return (
             <Button
               key={sc.id}
@@ -48,4 +56,4 @@ export function ScenarioBar({ onScenarioTriggered }: { onScenarioTriggered?: (id
       </div>
     </Card>
   );
-}
+});

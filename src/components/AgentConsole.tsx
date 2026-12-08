@@ -1,36 +1,129 @@
 "use client";
 
+import { VirtualList } from "@/components/VirtualList";
 import { Badge, Button, Card } from "@/components/ui/primitives";
-import { appendAgentMessages, updatePlanStatus, useIsMounted, useMetroStore } from "@/lib/store";
-import { AGENT_ROLE_META } from "@/lib/theme";
+import {
+  appendAgentMessages,
+  updatePlanStatus,
+  useAgentSlice,
+  useIsMounted,
+  useMetroZustand,
+} from "@/lib/store";
 import { formatTime } from "@/lib/utils";
-import type { AgentMessage, AgentPlan } from "@/types/metro";
-import { Bot, Check, Code2, Play, Sparkles, X } from "lucide-react";
-import { useState } from "react";
+import type { AgentMessage, AgentPlan, AgentRole } from "@/types/metro";
+import {
+  Bot,
+  Check,
+  Code2,
+  Compass,
+  Eye,
+  Play,
+  ShieldAlert,
+  Sparkles,
+  TrendingUp,
+  X,
+} from "lucide-react";
+import { memo, useCallback, useState } from "react";
+
+const AGENT_ROLE_META: Record<
+  AgentRole,
+  {
+    icon: typeof Bot;
+    style: { backgroundColor: string; borderColor: string; color: string };
+  }
+> = {
+  Monitoring: {
+    icon: Eye,
+    style: {
+      backgroundColor: "var(--bg-surface)",
+      borderColor: "var(--border-strong)",
+      color: "var(--text-primary)",
+    },
+  },
+  Prediction: {
+    icon: TrendingUp,
+    style: {
+      backgroundColor: "var(--bg-surface)",
+      borderColor: "var(--border-strong)",
+      color: "var(--text-primary)",
+    },
+  },
+  Routing: {
+    icon: Compass,
+    style: {
+      backgroundColor: "var(--bg-surface)",
+      borderColor: "var(--border-strong)",
+      color: "var(--text-primary)",
+    },
+  },
+  Safety: {
+    icon: ShieldAlert,
+    style: {
+      backgroundColor: "var(--bg-surface)",
+      borderColor: "var(--border-strong)",
+      color: "var(--text-primary)",
+    },
+  },
+  Orchestrator: {
+    icon: Bot,
+    style: {
+      backgroundColor: "var(--btn-primary-bg)",
+      borderColor: "var(--btn-primary-bg)",
+      color: "var(--btn-primary-fg)",
+    },
+  },
+};
+
+const AgentLogRow = memo(function AgentLogRow({
+  m,
+  mounted,
+}: {
+  m: AgentMessage;
+  mounted: boolean;
+}) {
+  const meta = AGENT_ROLE_META[m.role] ?? AGENT_ROLE_META.Orchestrator;
+  const RoleIcon = meta.icon;
+  return (
+    <div className="mb-2 rounded-lg border border-border-subtle bg-bg-raised p-3 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span
+          style={meta.style}
+          className="inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-semibold"
+        >
+          <RoleIcon className="h-3 w-3" aria-hidden="true" />
+          {m.role} Agent
+        </span>
+        <span className="font-mono tabular-nums text-[11px] text-text-muted" suppressHydrationWarning>
+          {mounted ? formatTime(m.timestamp) : "--:--:--"}
+        </span>
+      </div>
+      <p className="mt-2 text-text-primary leading-relaxed line-clamp-2">{m.reasoning}</p>
+      <p className="mt-1 font-medium text-text-secondary truncate">→ {m.summary}</p>
+    </div>
+  );
+});
 
 export function AgentConsole() {
-  const store = useMetroStore();
+  const { messages, plans } = useAgentSlice();
   const mounted = useIsMounted();
   const [running, setRunning] = useState(false);
   const [showJson, setShowJson] = useState(false);
   const [liveStreamMessages, setLiveStreamMessages] = useState<AgentMessage[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  const runAgents = async () => {
+  const runAgents = useCallback(async () => {
     setRunning(true);
     setError(null);
     setLiveStreamMessages([]);
     const collectedMessages: AgentMessage[] = [];
     let collectedPlan: AgentPlan | undefined;
+    const { stations, scenario } = useMetroZustand.getState();
 
     try {
       const res = await fetch("/api/agents", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          stations: store.stations,
-          scenario: store.scenario,
-        }),
+        body: JSON.stringify({ stations, scenario }),
       });
       if (!res.ok || !res.body) {
         throw new Error(`Agent stream failed (${res.status})`);
@@ -73,13 +166,11 @@ export function AgentConsole() {
     } finally {
       setRunning(false);
     }
-  };
+  }, []);
 
   const displayedMessages =
-    liveStreamMessages.length > 0
-      ? liveStreamMessages
-      : store.agentMessages.slice(-5);
-  const latestPlan = store.agentPlans[0];
+    liveStreamMessages.length > 0 ? liveStreamMessages : messages;
+  const latestPlan = plans[0];
 
   return (
     <Card className="p-4 flex flex-col gap-4">
@@ -89,7 +180,7 @@ export function AgentConsole() {
           <div>
             <h2 className="text-sm font-semibold">Multi-Agent Reasoning Console</h2>
             <p className="text-xs text-text-secondary">
-              Monitoring → Prediction → Routing → Safety → Orchestrator
+              Monitoring → Prediction → Routing → Safety → Orchestrator (capped 100 logs)
             </p>
           </div>
         </div>
@@ -129,33 +220,13 @@ export function AgentConsole() {
           Click &ldquo;Run Agents&rdquo; to stream multi-agent reasoning for the active metro state.
         </div>
       ) : (
-        <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-          {displayedMessages.map((m) => {
-            const meta = AGENT_ROLE_META[m.role] ?? AGENT_ROLE_META.Orchestrator;
-            const RoleIcon = meta.icon;
-            return (
-              <div
-                key={m.id}
-                className="rounded-lg border border-border-subtle bg-bg-raised p-3 text-xs"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    style={meta.style}
-                    className="inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-semibold"
-                  >
-                    <RoleIcon className="h-3 w-3" aria-hidden="true" />
-                    {m.role} Agent
-                  </span>
-                  <span className="font-mono tabular-nums text-[11px] text-text-muted" suppressHydrationWarning>
-                    {mounted ? formatTime(m.timestamp) : "--:--:--"}
-                  </span>
-                </div>
-                <p className="mt-2 text-text-primary leading-relaxed">{m.reasoning}</p>
-                <p className="mt-1 font-medium text-text-secondary">→ {m.summary}</p>
-              </div>
-            );
-          })}
-        </div>
+        <VirtualList
+          items={displayedMessages}
+          itemHeight={106}
+          maxHeight={288}
+          getKey={(m) => m.id}
+          renderItem={(m) => <AgentLogRow m={m} mounted={mounted} />}
+        />
       )}
 
       {latestPlan && (

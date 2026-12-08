@@ -1,10 +1,9 @@
 "use client";
 
-import { MetroMap } from "@/components/MetroMap";
-import { Badge, Button, Card, StatusBadge } from "@/components/ui/primitives";
+import { Badge, Button, Card, Skeleton, StatusBadge } from "@/components/ui/primitives";
 import { DELHI_STATIONS } from "@/data/delhi-metro";
 import { computeSmartRoutes } from "@/lib/routing";
-import { useMetroStore } from "@/lib/store";
+import { useStationsList } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import {
   ArrowLeftRight,
@@ -16,17 +15,26 @@ import {
   Sparkles,
   Timer,
 } from "lucide-react";
-import { useState } from "react";
+import dynamic from "next/dynamic";
+import { useMemo, useState } from "react";
+
+const MetroMap = dynamic(
+  () => import("@/components/MetroMap").then((m) => m.MetroMap),
+  { ssr: false, loading: () => <Skeleton className="h-[360px] w-full" /> }
+);
 
 export default function PassengerPage() {
-  const store = useMetroStore();
+  const stations = useStationsList();
   const [fromId, setFromId] = useState("hauz-khas");
   const [toId, setToId] = useState("noida-cc");
   const [selectedRouteType, setSelectedRouteType] = useState<
     "Fastest" | "Least-crowded" | "Balanced"
   >("Balanced");
 
-  const routes = computeSmartRoutes(fromId, toId, store.stations);
+  const routes = useMemo(
+    () => computeSmartRoutes(fromId, toId, stations),
+    [fromId, toId, stations]
+  );
   const activeRoute =
     routes.find((r) => r.type === selectedRouteType) ?? routes[0] ?? null;
 
@@ -74,7 +82,7 @@ export default function PassengerPage() {
     setToId(fromId);
   };
 
-  const congestedHotspots = store.stations
+  const congestedHotspots = stations
     .filter((s) => s.status === "Crowded" || s.status === "Critical")
     .map((s) => s.name);
 
@@ -218,7 +226,7 @@ export default function PassengerPage() {
         )}
       </Card>
 
-      <MetroMap stations={store.stations} highlightedRoute={activeRoute} />
+      <MetroMap stations={stations} highlightedRoute={activeRoute} />
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Card className="p-4">
@@ -227,7 +235,7 @@ export default function PassengerPage() {
             <h2 className="text-sm font-semibold">Live Station Crowd Levels</h2>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {store.stations.map((s) => (
+            {stations.map((s) => (
               <div
                 key={s.stationId}
                 className="flex items-center justify-between rounded-lg border border-border-subtle bg-bg-raised px-3 py-2 text-xs min-h-11"

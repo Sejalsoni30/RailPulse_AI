@@ -23,6 +23,7 @@ export function CrowdDetector() {
     detect: (input: HTMLVideoElement | HTMLCanvasElement) => Promise<
       { bbox: [number, number, number, number]; class: string; score: number }[]
     >;
+    dispose?: () => void;
   } | null>(null);
 
   const [mode, setMode] = useState<SourceMode>("clip");
@@ -35,9 +36,11 @@ export function CrowdDetector() {
 
   useEffect(() => {
     let cancelled = false;
+    let tfRef: { disposeVariables: () => void } | null = null;
     async function loadModel() {
       try {
         const tf = await import("@tensorflow/tfjs");
+        tfRef = tf;
         await tf.ready();
         const cocoSsd = await import("@tensorflow-models/coco-ssd");
         const model = await cocoSsd.load({ base: "lite_mobilenet_v2" });
@@ -55,8 +58,17 @@ export function CrowdDetector() {
     loadModel();
     return () => {
       cancelled = true;
+      modelRef.current?.dispose?.();
+      modelRef.current = null;
+      tfRef?.disposeVariables?.();
     };
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (uploadedUrl) URL.revokeObjectURL(uploadedUrl);
+    };
+  }, [uploadedUrl]);
 
   useEffect(() => {
     let stream: MediaStream | null = null;
@@ -84,7 +96,9 @@ export function CrowdDetector() {
     if (!running) return;
     let raf = 0;
     let frame = 0;
+    let lastDraw = 0;
     let lastInfer = 0;
+    let inferring = false;
 
     const drawSyntheticCommuters = (ctx: CanvasRenderingContext2D, w: number, h: number, t: number) => {
       const bg = readCssVar("--bg-base");
@@ -103,9 +117,9 @@ export function CrowdDetector() {
       ctx.fillRect(0, h * 0.72, w, 4);
 
       const simulatedBoxes: BoxDetection[] = [];
-      const count = 14 + Math.round((Math.sin(t * 0.03) + 1) * 5);
+      const count = 14 + Math.round((Math.sin(t * 0.08) + 1) * 5);
       for (let i = 0; i < count; i++) {
-        const x = ((i * 53 + t * (1.2 + (i % 3) * 0.4)) % (w - 40)) + 16;
+        const x = ((i * 53 + t * (4 + (i % 3) * 1.2)) % (w - 40)) + 16;
         const y = h * 0.42 + (i % 4) * 26;
         const bw = 24;
         const bh = 54;
@@ -145,23 +159,30 @@ export function CrowdDetector() {
       });
     };
 
-    const loop = async () => {
-      frame++;
-      const now = performance.now();
-      let clipBoxes: BoxDetection[] = [];
-      if (mode === "clip" && sampleCanvasRef.current) {
-        const sctx = sampleCanvasRef.current.getContext("2d");
-        if (sctx) {
-          clipBoxes = drawSyntheticCommuters(
-            sctx,
-            sampleCanvasRef.current.width,
-            sampleCanvasRef.current.height,
-            frame
-          );
+    const loop = (now: number) => {
+      if (document.hidden) {
+        raf = requestAnimationFrame(loop);
+        return;
+      }
+
+      let clipBoxes: BoxDetection[] | null = null;
+      if (now - lastDraw >= 66) {
+        lastDraw = now;
+        frame++;
+        if (mode === "clip" && sampleCanvasRef.current) {
+          const sctx = sampleCanvasRef.current.getContext("2d");
+          if (sctx) {
+            clipBoxes = drawSyntheticCommuters(
+              sctx,
+              sampleCanvasRef.current.width,
+              sampleCanvasRef.current.height,
+              frame
+            );
+          }
         }
       }
 
-      if (now - lastInfer > 420) {
+      if (!inferring && now - lastInfer >= 450) {
         lastInfer = now;
         const inputEl =
           mode === "clip" ? sampleCanvasRef.current : videoRef.current;
@@ -169,25 +190,31 @@ export function CrowdDetector() {
           !(inputEl instanceof HTMLVideoElement) ||
           (inputEl.readyState >= 2 && inputEl.videoWidth > 0);
         if (inputEl && isVideoReady && modelRef.current) {
-          try {
-            const preds = await modelRef.current.detect(inputEl);
-            const people: BoxDetection[] = preds
-              .filter((p) => p.class === "person")
-              .map((p) => ({ bbox: p.bbox, score: p.score, label: "person" }));
-            if (people.length > 0 || mode !== "clip") {
-              drawBoxes(people);
-              setHeadcount(people.length);
-            } else {
-              drawBoxes(clipBoxes);
-              setHeadcount(clipBoxes.length);
-            }
-          } catch {
-            if (mode === "clip") {
-              drawBoxes(clipBoxes);
-              setHeadcount(clipBoxes.length);
-            }
-          }
-        } else if (mode === "clip") {
+          inferring = true;
+          modelRef.current
+            .detect(inputEl)
+            .then((preds) => {
+              const people: BoxDetection[] = preds
+                .filter((p) => p.class === "person")
+                .map((p) => ({ bbox: p.bbox, score: p.score, label: "person" }));
+              if (people.length > 0 || mode !== "clip") {
+                drawBoxes(people);
+                setHeadcount(people.length);
+              } else if (clipBoxes) {
+                drawBoxes(clipBoxes);
+                setHeadcount(clipBoxes.length);
+              }
+            })
+            .catch(() => {
+              if (mode === "clip" && clipBoxes) {
+                drawBoxes(clipBoxes);
+                setHeadcount(clipBoxes.length);
+              }
+            })
+            .finally(() => {
+              inferring = false;
+            });
+        } else if (mode === "clip" && clipBoxes) {
           drawBoxes(clipBoxes);
           setHeadcount(clipBoxes.length);
         }
@@ -256,12 +283,12 @@ export function CrowdDetector() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <div className="relative lg:col-span-2 overflow-hidden rounded-xl border border-border-subtle bg-bg-base">
+        <div className="relative aspect-video lg:col-span-2 overflow-hidden rounded-xl border border-border-subtle bg-bg-base">
           <canvas
             ref={sampleCanvasRef}
             width={640}
             height={360}
-            className={mode === "clip" ? "w-full h-auto block" : "hidden"}
+            className={mode === "clip" ? "w-full h-full block" : "hidden"}
           />
           <video
             ref={videoRef}
@@ -270,7 +297,7 @@ export function CrowdDetector() {
             muted
             playsInline
             autoPlay
-            className={mode !== "clip" ? "w-full h-auto block max-h-96" : "hidden"}
+            className={mode !== "clip" ? "w-full h-full object-cover block" : "hidden"}
           />
           <canvas
             ref={overlayCanvasRef}

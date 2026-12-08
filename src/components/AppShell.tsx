@@ -2,7 +2,7 @@
 
 import { Badge, Button } from "@/components/ui/primitives";
 import { getClientEnvStatus } from "@/lib/env";
-import { useIsMounted, useMetroStore } from "@/lib/store";
+import { useIsMounted, useShellTelemetry, useTickConnection } from "@/lib/store";
 import {
   setThemePreference,
   toggleControlRoomMode,
@@ -28,7 +28,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 
 const NAV_ITEMS = [
   { href: "/", label: "Control Room", icon: Activity },
@@ -39,29 +39,71 @@ const NAV_ITEMS = [
   { href: "/dev/status", label: "Dev Status", icon: Terminal },
 ];
 
-export function AppShell({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
-  const store = useMetroStore();
+const ConnectionStatusPill = memo(function ConnectionStatusPill() {
   const mounted = useIsMounted();
-  const { themePreference, focusMode, controlRoomMode } = useUiSettings(pathname);
+  const { lastTickAt, listenerActive, firebaseConnected } = useTickConnection();
   const [nowMs, setNowMs] = useState(0);
   const { firebaseConfigured } = getClientEnvStatus();
-  const isLiveMode = firebaseConfigured && store.firebaseConnected;
+  const isLiveMode = firebaseConfigured && firebaseConnected;
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
 
-  const ageMs =
-    mounted && nowMs > 0 && store.lastTickAt ? nowMs - store.lastTickAt : 0;
-  const connectionState: "live" | "stale" | "reconnecting" = !store.listenerActive
+  const ageMs = mounted && nowMs > 0 && lastTickAt ? nowMs - lastTickAt : 0;
+  const connectionState: "live" | "stale" | "reconnecting" = !listenerActive
     ? "reconnecting"
     : ageMs > 10000
     ? "stale"
     : "live";
 
-  const criticalStations = store.stations.filter((s) => s.status === "Critical");
+  return (
+    <>
+      <Badge
+        variant={
+          connectionState === "live"
+            ? "success"
+            : connectionState === "stale"
+            ? "warning"
+            : "danger"
+        }
+      >
+        <span
+          className={cn(
+            "h-2 w-2 rounded-full",
+            connectionState === "live"
+              ? "bg-status-safe animate-pulse"
+              : connectionState === "stale"
+              ? "bg-status-moderate"
+              : "bg-status-critical"
+          )}
+        />
+        {connectionState === "live"
+          ? "Live"
+          : connectionState === "stale"
+          ? "Stale"
+          : "Reconnecting"}
+      </Badge>
+
+      <Badge variant={isLiveMode ? "default" : "secondary"}>
+        {isLiveMode ? "Live data" : "Simulated data"}
+      </Badge>
+
+      <span
+        className="hidden lg:inline-block font-mono tabular-nums text-xs text-text-muted"
+        suppressHydrationWarning
+      >
+        Updated {mounted ? formatTime(lastTickAt) : "--:--:--"}
+      </span>
+    </>
+  );
+});
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const { operatorUser, criticalBannerText } = useShellTelemetry();
+  const { themePreference, focusMode, controlRoomMode } = useUiSettings(pathname);
 
   const themeOptions: { value: ThemePreference; label: string; icon: typeof Sun }[] = [
     { value: "light", label: "Light", icon: Sun },
@@ -85,36 +127,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 RailPulse <span className="text-text-secondary font-medium">AI</span>
               </span>
             </Link>
-
-            <Badge
-              variant={
-                connectionState === "live"
-                  ? "success"
-                  : connectionState === "stale"
-                  ? "warning"
-                  : "danger"
-              }
-            >
-              <span
-                className={cn(
-                  "h-2 w-2 rounded-full",
-                  connectionState === "live"
-                    ? "bg-status-safe animate-pulse"
-                    : connectionState === "stale"
-                    ? "bg-status-moderate"
-                    : "bg-status-critical"
-                )}
-              />
-              {connectionState === "live"
-                ? "Live"
-                : connectionState === "stale"
-                ? "Stale"
-                : "Reconnecting"}
-            </Badge>
-
-            <Badge variant={isLiveMode ? "default" : "secondary"}>
-              {isLiveMode ? "Live data" : "Simulated data"}
-            </Badge>
+            <ConnectionStatusPill />
           </div>
 
           <nav className="flex flex-wrap items-center gap-1" aria-label="Primary navigation">
@@ -139,13 +152,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           </nav>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span
-              className="hidden lg:inline-block font-mono tabular-nums text-xs text-text-muted"
-              suppressHydrationWarning
-            >
-              Updated {mounted ? formatTime(store.lastTickAt) : "--:--:--"}
-            </span>
-
             <Button
               size="sm"
               variant={focusMode ? "primary" : "secondary"}
@@ -197,7 +203,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               })}
             </div>
 
-            {!store.operatorUser && (
+            {!operatorUser && (
               <Link
                 href="/login"
                 className="inline-flex h-8 items-center gap-1 rounded-lg border border-btn-secondary-border bg-btn-secondary-bg px-2.5 text-xs font-medium text-link-fg underline underline-offset-2 hover:bg-btn-secondary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg-base"
@@ -209,7 +215,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        {criticalStations.length > 0 && pathname !== "/passenger" && (
+        {criticalBannerText.length > 0 && pathname !== "/passenger" && (
           <div
             role="alert"
             className="border-t border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] px-4 py-2 text-xs text-[var(--status-critical-fg)]"
@@ -217,10 +223,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-semibold tabular-nums">
                 <OctagonAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>
-                  CRITICAL CONGESTION ALERT:{" "}
-                  {criticalStations.map((s) => `${s.name} (${s.density.toFixed(2)} p/m²)`).join(" · ")}
-                </span>
+                <span>CRITICAL CONGESTION ALERT: {criticalBannerText}</span>
               </div>
               <Link
                 href="/"
