@@ -245,7 +245,7 @@ export const MetroMap = memo(function MetroMap({
   const statuses: CrowdStatus[] = ["Safe", "Moderate", "Crowded", "Critical"];
 
   return (
-    <div className="rounded-xl border border-border-subtle bg-bg-surface p-4 min-h-[360px]">
+    <div className="rounded-xl border border-border-subtle bg-bg-surface p-4 min-h-90">
       {mapsConfigured && googleReady ? (
         <div
           ref={mapContainerRef}

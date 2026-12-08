@@ -209,7 +209,7 @@ export function AgentConsole() {
       {error && (
         <div
           role="alert"
-          className="rounded-lg border border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] px-3 py-2 text-xs text-[var(--status-critical-fg)]"
+          className="rounded-lg border border-(--status-critical-border) bg-(--status-critical-bg) px-3 py-2 text-xs text-(--status-critical-fg)"
         >
           {error}
         </div>

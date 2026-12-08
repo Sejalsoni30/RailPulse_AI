@@ -35,7 +35,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 
 const MetroMap = dynamic(
   () => import("@/components/MetroMap").then((m) => m.MetroMap),
-  { ssr: false, loading: () => <Skeleton className="h-[360px] w-full" /> }
+  { ssr: false, loading: () => <Skeleton className="h-90 w-full" /> }
 );
 const ScenarioBar = dynamic(
   () => import("@/components/ScenarioBar").then((m) => m.ScenarioBar),
@@ -161,6 +161,7 @@ const AlertCardItem = memo(function AlertCardItem({
           <input
             value={modifyNote}
             onChange={(e) => onChangeNote(e.target.value)}
+            aria-label="Custom operator action"
             placeholder="Custom operator action..."
             className="flex-1 rounded-lg border border-border-strong bg-bg-surface px-2 py-1 text-xs text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
           />
@@ -489,7 +490,7 @@ export function ControlRoomView() {
             Tick #{tickCount}
           </span>
         </div>
-        <div className="min-w-[680px]">
+        <div className="min-w-170">
           <div className="grid grid-cols-[1.5fr_0.9fr_0.8fr_0.9fr_0.8fr_0.5fr_0.9fr] gap-2 border-b border-border-subtle px-2 py-2 text-xs font-semibold text-text-secondary">
             <div>Station</div>
             <div>Lines</div>

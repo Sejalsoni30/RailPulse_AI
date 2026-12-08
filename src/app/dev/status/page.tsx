@@ -169,11 +169,11 @@ export default function DevStatusPage() {
                     }`}
                   />
                   {item.ok ? (
-                    <span className="inline-flex items-center gap-1 text-[var(--status-safe-fg)]">
+                    <span className="inline-flex items-center gap-1 text-(--status-safe-fg)">
                       <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Connected
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 text-[var(--status-critical-fg)]">
+                    <span className="inline-flex items-center gap-1 text-(--status-critical-fg)">
                       <XCircle className="h-3.5 w-3.5" aria-hidden="true" /> Offline / Simulated
                     </span>
                   )}
@@ -226,8 +226,8 @@ export default function DevStatusPage() {
                 <span
                   className={
                     entry.level === "error"
-                      ? "text-[var(--status-critical-fg)]"
-                      : "text-[var(--status-moderate-fg)]"
+                      ? "text-(--status-critical-fg)"
+                      : "text-(--status-moderate-fg)"
                   }
                 >
                   [{entry.level.toUpperCase()}] {entry.message}

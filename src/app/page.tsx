@@ -8,7 +8,7 @@ import Link from "next/link";
 
 const ControlRoomView = dynamic(
   () => import("@/components/ControlRoomView").then((m) => m.ControlRoomView),
-  { ssr: false, loading: () => <Skeleton className="h-[680px] w-full" /> }
+  { ssr: false, loading: () => <Skeleton className="h-170 w-full" /> }
 );
 
 export default function ControlRoomPage() {

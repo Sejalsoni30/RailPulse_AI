@@ -17,7 +17,7 @@ import { memo, useEffect, useState } from "react";
 
 const CrowdDetector = dynamic(
   () => import("@/components/CrowdDetector").then((m) => m.CrowdDetector),
-  { ssr: false, loading: () => <Skeleton className="h-[420px] w-full" /> }
+  { ssr: false, loading: () => <Skeleton className="h-105 w-full" /> }
 );
 
 const PlatformCard = memo(function PlatformCard({ platform }: { platform: PlatformReading }) {

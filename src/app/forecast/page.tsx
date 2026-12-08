@@ -23,15 +23,15 @@ const ForecastBandChart = dynamic(
 
 function heatCellClasses(density: number): string {
   if (density >= 3.5) {
-    return "border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] text-[var(--status-critical-fg)]";
+    return "border-(--status-critical-border) bg-(--status-critical-bg) text-(--status-critical-fg)";
   }
   if (density >= 2.0) {
-    return "border-[var(--status-crowded-border)] bg-[var(--status-crowded-bg)] text-[var(--status-crowded-fg)]";
+    return "border-(--status-crowded-border) bg-(--status-crowded-bg) text-(--status-crowded-fg)";
   }
   if (density >= 1.0) {
-    return "border-[var(--status-moderate-border)] bg-[var(--status-moderate-bg)] text-[var(--status-moderate-fg)]";
+    return "border-(--status-moderate-border) bg-(--status-moderate-bg) text-(--status-moderate-fg)";
   }
-  return "border-[var(--status-safe-border)] bg-[var(--status-safe-bg)] text-[var(--status-safe-fg)]";
+  return "border-(--status-safe-border) bg-(--status-safe-bg) text-(--status-safe-fg)";
 }
 
 export default function ForecastPage() {
@@ -57,9 +57,10 @@ export default function ForecastPage() {
     );
   }, [activeStation, history, scenario, lastTickAt]);
 
+  const isHighDensity = (activeStation?.density ?? 0) > 2;
   const heatmap = useMemo(
-    () => buildRushHourHeatmap(activeStation && activeStation.density > 2 ? 1.2 : 1.0),
-    [activeStation]
+    () => buildRushHourHeatmap(isHighDensity ? 1.2 : 1.0),
+    [isHighDensity]
   );
 
   const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -157,7 +158,7 @@ export default function ForecastPage() {
           <h2 className="text-sm font-semibold">Rush-Hour Congestion Heatmap (Hour × Day)</h2>
           <span className="text-xs text-text-muted">Delhi Metro 06:00–23:00 (p/m²)</span>
         </div>
-        <div className="min-w-[680px] space-y-1">
+        <div className="min-w-170 space-y-1">
           <div className="grid grid-cols-[44px_repeat(18,minmax(0,1fr))] gap-1 text-[10px] text-text-muted">
             <div />
             {hours.map((h) => (

@@ -19,10 +19,10 @@ const BADGE_VARIANTS = {
   default: "border-border-strong bg-bg-raised text-text-primary",
   ai: "border-border-strong bg-bg-raised text-text-primary",
   secondary: "border-border-subtle bg-bg-raised text-text-secondary",
-  success: "border-[var(--status-safe-border)] bg-[var(--status-safe-bg)] text-[var(--status-safe-fg)]",
-  warning: "border-[var(--status-moderate-border)] bg-[var(--status-moderate-bg)] text-[var(--status-moderate-fg)]",
-  crowded: "border-[var(--status-crowded-border)] bg-[var(--status-crowded-bg)] text-[var(--status-crowded-fg)]",
-  danger: "border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] text-[var(--status-critical-fg)]",
+  success: "border-(--status-safe-border) bg-(--status-safe-bg) text-(--status-safe-fg)",
+  warning: "border-(--status-moderate-border) bg-(--status-moderate-bg) text-(--status-moderate-fg)",
+  crowded: "border-(--status-crowded-border) bg-(--status-crowded-bg) text-(--status-crowded-fg)",
+  danger: "border-(--status-critical-border) bg-(--status-critical-bg) text-(--status-critical-fg)",
 } as const;
 
 export function Badge({

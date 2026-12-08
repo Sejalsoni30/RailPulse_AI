@@ -140,7 +140,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   className={cn(
                     "inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg-base",
                     active
-                      ? "bg-bg-raised text-text-primary border-l-2 border-l-[var(--active-nav-indicator)]"
+                      ? "bg-bg-raised text-text-primary border-l-2 border-l-(--active-nav-indicator)"
                       : "text-text-secondary hover:bg-bg-hover hover:text-text-primary"
                   )}
                 >
@@ -218,7 +218,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {criticalBannerText.length > 0 && pathname !== "/passenger" && (
           <div
             role="alert"
-            className="border-t border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] px-4 py-2 text-xs text-[var(--status-critical-fg)]"
+            className="border-t border-(--status-critical-border) bg-(--status-critical-bg) px-4 py-2 text-xs text-(--status-critical-fg)"
           >
             <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-semibold tabular-nums">

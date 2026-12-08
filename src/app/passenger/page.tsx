@@ -20,7 +20,7 @@ import { useMemo, useState } from "react";
 
 const MetroMap = dynamic(
   () => import("@/components/MetroMap").then((m) => m.MetroMap),
-  { ssr: false, loading: () => <Skeleton className="h-[360px] w-full" /> }
+  { ssr: false, loading: () => <Skeleton className="h-90 w-full" /> }
 );
 
 export default function PassengerPage() {
@@ -111,7 +111,7 @@ export default function PassengerPage() {
       </div>
 
       {fromId !== toId && (
-        <Card className="p-4 flex flex-wrap items-center justify-between gap-4 border-l-2 border-l-[var(--active-nav-indicator)]">
+        <Card className="p-4 flex flex-wrap items-center justify-between gap-4 border-l-2 border-l-(--active-nav-indicator)">
           <div className="flex items-center gap-3">
             <AdviceIcon className="h-5 w-5 text-text-primary shrink-0" aria-hidden="true" />
             <div>
@@ -174,7 +174,7 @@ export default function PassengerPage() {
         </div>
 
         {fromId === toId ? (
-          <div className="rounded-lg border border-[var(--status-moderate-border)] bg-[var(--status-moderate-bg)] p-3 text-xs text-[var(--status-moderate-fg)]">
+          <div className="rounded-lg border border-(--status-moderate-border) bg-(--status-moderate-bg) p-3 text-xs text-(--status-moderate-fg)">
             Choose two different stations to view smart route options.
           </div>
         ) : (
@@ -189,7 +189,7 @@ export default function PassengerPage() {
                   className={cn(
                     "min-h-11 text-left rounded-xl border p-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg-base",
                     selected
-                      ? "border-border-strong bg-bg-raised border-l-2 border-l-[var(--active-nav-indicator)]"
+                      ? "border-border-strong bg-bg-raised border-l-2 border-l-(--active-nav-indicator)"
                       : "border-border-subtle bg-bg-surface hover:bg-bg-hover"
                   )}
                 >
