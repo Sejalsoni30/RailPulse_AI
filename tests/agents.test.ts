@@ -5,10 +5,14 @@ import {
   AGENT_PROMPT_TEMPLATES,
   CRITICAL_THRESHOLD_DENSITY,
   CROWDED_THRESHOLD_DENSITY,
+  SAFETY_RISK_THRESHOLD,
   buildFallbackOrchestration,
   evaluateMonitoring,
   evaluatePredictions,
+  evaluateRouting,
+  evaluateSafety,
 } from "../src/lib/agents";
+import { generateStationTick } from "../src/lib/simulator";
 import type { HistoryPoint } from "../src/lib/simulator";
 import type { StationState } from "../src/types/metro";
 
@@ -147,4 +151,86 @@ test("buildFallbackOrchestration integrates Monitoring and 15/30/45-min Predicti
 
   const emptyResult = buildFallbackOrchestration([], "normal", now);
   assert.equal(emptyResult.plan.actions.length, 0);
+});
+
+test("evaluateRouting selects Mandi House <-> Central Secretariat diversion bypassing Rajiv Chowk when congested", () => {
+  const stations = DELHI_STATIONS.map((s, idx) =>
+    generateStationTick(s, idx, 6, "normal")
+  ).map((st) =>
+    st.stationId === "rajiv-chowk"
+      ? { ...st, density: 4.1, status: "Critical" as const, riskScore: 95 }
+      : st.stationId === "mandi-house" || st.stationId === "central-sec"
+      ? { ...st, density: 0.75, status: "Safe" as const, riskScore: 20 }
+      : st
+  );
+
+  const routing = evaluateRouting(stations);
+  assert.equal(routing.usesMandiCentralBypass, true);
+  assert.ok(routing.bypassedHubNames.includes("Rajiv Chowk"));
+  const hkCorridor = routing.diversions.find((d) => d.fromId === "hauz-khas" && d.toId === "noida-cc")!;
+  assert.ok(hkCorridor);
+  assert.equal(hkCorridor.usesMandiCentralBypass, true);
+  assert.ok(hkCorridor.comfortGain >= 0);
+  const ndCorridor = routing.diversions.find((d) => d.fromId === "new-delhi" && d.toId === "central-sec")!;
+  assert.ok(ndCorridor);
+  assert.ok(ndCorridor.bypassedHubs.includes("Rajiv Chowk"));
+  assert.ok(ndCorridor.diversionNames.includes("Mandi House"));
+  assert.ok(ndCorridor.diversionNames.includes("Central Secretariat"));
+  assert.ok(ndCorridor.comfortGain > 0);
+  assert.equal(evaluateRouting([]).diversions.length, 0);
+});
+
+test("evaluateSafety flags risk > 65 or density >= 2.0 with gate, escalator, marshal & EN/HI directives", () => {
+  const stations: StationState[] = [
+    makeStationState("rajiv-chowk", "Rajiv Chowk", "RJC", 4100, 3.73, "rising", 92),
+    makeStationState("mandi-house", "Mandi House", "MDH", 1300, 1.71, "rising", 68),
+    makeStationState("hauz-khas", "Hauz Khas", "HZK", 700, 0.88, "steady", 30),
+  ];
+
+  const safety = evaluateSafety(stations);
+  assert.equal(safety.requiresIntervention, true);
+  assert.equal(safety.directives.length, 2);
+  assert.equal(safety.directives[0].stationId, "rajiv-chowk");
+  assert.equal(safety.directives[0].severity, "critical");
+  assert.match(safety.directives[0].gatePacing, /35%/);
+  assert.match(safety.directives[0].escalatorControl, /Hold inbound/);
+  assert.match(safety.directives[0].marshalDeployment, /6 platform marshals/);
+  assert.ok(safety.directives[0].bilingualAdvisory.en.includes("Rajiv Chowk"));
+  assert.ok(safety.directives[0].bilingualAdvisory.hi.includes("Rajiv Chowk"));
+
+  assert.equal(safety.directives[1].stationId, "mandi-house");
+  assert.equal(safety.directives[1].severity, "elevated");
+  assert.ok(SAFETY_RISK_THRESHOLD === 65);
+
+  const safeOnly = evaluateSafety([
+    makeStationState("hauz-khas", "Hauz Khas", "HZK", 600, 0.75, "steady", 65),
+  ]);
+  assert.equal(safeOnly.requiresIntervention, false);
+  assert.equal(safeOnly.directives.length, 0);
+});
+
+test("buildFallbackOrchestration integrates Routing diversions and Safety controls into messages & JSON plan", () => {
+  const now = new Date("2026-12-10T09:15:00+05:30").getTime();
+  const stations = DELHI_STATIONS.map((s, idx) =>
+    generateStationTick(s, idx, 4, "platform_emergency", undefined, now)
+  ).map((st) =>
+    st.stationId === "rajiv-chowk"
+      ? { ...st, density: 4.1, status: "Critical" as const, riskScore: 96 }
+      : st.stationId === "mandi-house" || st.stationId === "central-sec"
+      ? { ...st, density: 0.85, status: "Safe" as const, riskScore: 22 }
+      : st
+  );
+
+  assert.ok(AGENT_PROMPT_TEMPLATES.Routing.includes("Mandi House"));
+  assert.ok(AGENT_PROMPT_TEMPLATES.Safety.includes("risk score > 65"));
+
+  const result = buildFallbackOrchestration(stations, "platform_emergency", now);
+  const routingMsg = result.messages.find((m) => m.role === "Routing")!;
+  const safetyMsg = result.messages.find((m) => m.role === "Safety")!;
+
+  assert.match(routingMsg.reasoning, /Mandi House <-> Central Secretariat/);
+  assert.match(safetyMsg.reasoning, /risk > 65/);
+  assert.match(safetyMsg.reasoning, /Bilingual EN\/HI/);
+  assert.ok(result.plan.jsonPayload.routing);
+  assert.ok(result.plan.jsonPayload.safety);
 });
