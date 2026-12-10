@@ -1,17 +1,21 @@
+import { STATION_MAP } from "../data/delhi-metro";
 import { forecastStationLocal } from "./forecaster";
 import { classifyCrowdStatus } from "./metrics";
+import { computeSmartRoutes } from "./routing";
 import type { HistoryPoint } from "./simulator";
 import type {
   AgentMessage,
   AgentPlan,
   AgentRole,
   CrowdStatus,
+  RouteOption,
   ScenarioId,
   StationState,
 } from "../types/metro";
 
 export const CROWDED_THRESHOLD_DENSITY = 2.0;
 export const CRITICAL_THRESHOLD_DENSITY = 3.5;
+export const SAFETY_RISK_THRESHOLD = 65;
 const AGENT_HORIZONS: (15 | 30 | 45)[] = [15, 30, 45];
 
 export const AGENT_PROMPT_TEMPLATES: Record<AgentRole, string> = {
@@ -20,9 +24,9 @@ export const AGENT_PROMPT_TEMPLATES: Record<AgentRole, string> = {
   Prediction:
     "You are the RailPulse Prediction Agent. Evaluate passenger flow over 15, 30, and 45-minute horizons combining live headcounts, platform density, recent trend slope, and Delhi Metro rush-hour momentum. Identify every station projected to breach Crowded (>= 2.0 p/m²) or Critical (>= 3.5 p/m²) at +15m, +30m, or +45m.",
   Routing:
-    "You are the RailPulse Routing Agent. Propose passenger diversion paths avoiding overloaded interchanges (e.g., routing via Mandi House-Central Secretariat instead of Rajiv Chowk).",
+    "You are the RailPulse Routing Agent. Compute crowd-weighted interchange diversions (e.g., Mandi House <-> Central Secretariat bypassing Rajiv Chowk, or Kashmere Gate <-> Mandi House) comparing Fastest vs Least-crowded comfort scores and travel time deltas.",
   Safety:
-    "You are the RailPulse Safety Agent. Recommend concrete gate throttling, escalator control, marshal deployment, and passenger PA advisories for stations above risk 65 or density >= 2.0 p/m².",
+    "You are the RailPulse Safety Agent. Evaluate every station with risk score > 65 or density >= 2.0 p/m² and issue concrete actions across AFC gate pacing, escalator control, platform marshal deployment, and bilingual English/Hindi (EN/HI) passenger advisories.",
   Orchestrator:
     "You are the RailPulse Orchestrator. Synthesize Monitoring, Prediction, Routing, and Safety findings into an actionable plain-language plan and strict JSON action array.",
 };
@@ -198,6 +202,193 @@ function formatHorizonTuple(pred: PredictionEvaluation): string {
   return `${pred.stationName} [${pred.rushHourMomentum}]: ${parts.join(", ")}`;
 }
 
+export interface RoutingDiversion {
+  corridor: string;
+  fromId: string;
+  toId: string;
+  fastestNames: string[];
+  diversionNames: string[];
+  bypassedHubs: string[];
+  usesMandiCentralBypass: boolean;
+  travelDeltaMin: number;
+  comfortGain: number;
+  recommendedRoute: RouteOption;
+}
+
+export interface RoutingEvaluation {
+  diversions: RoutingDiversion[];
+  usesMandiCentralBypass: boolean;
+  bypassedHubNames: string[];
+  summary: string;
+}
+
+const DIVERSION_CORRIDORS: { fromId: string; toId: string; label: string }[] = [
+  { fromId: "hauz-khas", toId: "noida-cc", label: "Hauz Khas -> Noida City Centre" },
+  { fromId: "new-delhi", toId: "central-sec", label: "New Delhi -> Central Secretariat" },
+  { fromId: "rithala", toId: "yamuna-bank", label: "Rithala -> Yamuna Bank" },
+  { fromId: "dwarka-21", toId: "kashmere-gate", label: "Dwarka Sector 21 -> Kashmere Gate" },
+];
+
+export function evaluateRouting(
+  stations: StationState[],
+  overloadedStationIds?: string[]
+): RoutingEvaluation {
+  if (stations.length === 0) {
+    return {
+      diversions: [],
+      usesMandiCentralBypass: false,
+      bypassedHubNames: [],
+      summary: "No live stations available to evaluate interchange diversions.",
+    };
+  }
+
+  const overloaded = new Set(
+    overloadedStationIds ??
+      stations
+        .filter((s) => s.density >= CROWDED_THRESHOLD_DENSITY || s.riskScore > SAFETY_RISK_THRESHOLD)
+        .map((s) => s.stationId)
+  );
+
+  const diversions: RoutingDiversion[] = [];
+  for (const corridor of DIVERSION_CORRIDORS) {
+    const options = computeSmartRoutes(corridor.fromId, corridor.toId, stations);
+    const fastest = options.find((o) => o.type === "Fastest");
+    const leastCrowded = options.find((o) => o.type === "Least-crowded");
+    if (!fastest || !leastCrowded) continue;
+
+    const diversionSet = new Set(leastCrowded.stationIds);
+    const bypassedIds = fastest.stationIds.filter(
+      (id) => !diversionSet.has(id) && (overloaded.has(id) || id === "rajiv-chowk")
+    );
+    const usesMandiCentralBypass =
+      diversionSet.has("mandi-house") &&
+      diversionSet.has("central-sec") &&
+      !diversionSet.has("rajiv-chowk");
+
+    const comfortGain = leastCrowded.comfortScore - fastest.comfortScore;
+    if (bypassedIds.length > 0 || comfortGain > 0 || usesMandiCentralBypass) {
+      diversions.push({
+        corridor: corridor.label,
+        fromId: corridor.fromId,
+        toId: corridor.toId,
+        fastestNames: fastest.stationNames,
+        diversionNames: leastCrowded.stationNames,
+        bypassedHubs: bypassedIds.map((id) => STATION_MAP.get(id)?.name ?? id),
+        usesMandiCentralBypass,
+        travelDeltaMin: leastCrowded.travelTimeMin - fastest.travelTimeMin,
+        comfortGain,
+        recommendedRoute: leastCrowded,
+      });
+    }
+  }
+
+  diversions.sort((a, b) => b.comfortGain - a.comfortGain);
+  const usesMandiCentralBypass = diversions.some((d) => d.usesMandiCentralBypass);
+  const bypassedHubNames = [...new Set(diversions.flatMap((d) => d.bypassedHubs))];
+
+  const topDiv = diversions[0];
+  const summary = topDiv
+    ? `Divert ${topDiv.corridor} via ${topDiv.diversionNames.join(" -> ")} (+${topDiv.comfortGain} comfort, +${Math.max(0, topDiv.travelDeltaMin)} min${
+        usesMandiCentralBypass ? "; Mandi House <-> Central Secretariat bypass avoids Rajiv Chowk" : ""
+      }).`
+    : "Baseline shortest paths remain balanced across all interchanges.";
+
+  return {
+    diversions,
+    usesMandiCentralBypass,
+    bypassedHubNames,
+    summary,
+  };
+}
+
+export interface SafetyDirective {
+  stationId: string;
+  stationName: string;
+  code: string;
+  density: number;
+  riskScore: number;
+  nextTrainEtaMin: number;
+  severity: "critical" | "elevated";
+  gatePacing: string;
+  escalatorControl: string;
+  marshalDeployment: string;
+  bilingualAdvisory: { en: string; hi: string };
+}
+
+export interface SafetyEvaluation {
+  requiresIntervention: boolean;
+  directives: SafetyDirective[];
+  summary: string;
+}
+
+export function evaluateSafety(stations: StationState[]): SafetyEvaluation {
+  const flagged = [...stations]
+    .filter(
+      (s) => s.riskScore > SAFETY_RISK_THRESHOLD || s.density >= CROWDED_THRESHOLD_DENSITY
+    )
+    .sort((a, b) => {
+      const riskDiff = b.riskScore - a.riskScore;
+      if (riskDiff !== 0) return riskDiff;
+      return b.density - a.density;
+    });
+
+  const directives: SafetyDirective[] = flagged.map((st) => {
+    const isCritical = st.density >= CRITICAL_THRESHOLD_DENSITY || st.riskScore >= 85;
+    const nextTrainEtaMin = st.platforms[0]?.nextTrainEtaMin ?? 3;
+    const gatePacing = isCritical
+      ? `Throttle AFC entry gates by 35% at ${st.name} and close feeder turnstiles until density drops below 3.0 p/m²`
+      : `Pace AFC entry gates by 20% at ${st.name} and open auxiliary concourse gates`;
+    const escalatorControl = isCritical
+      ? `Hold inbound platform escalators at ${st.name} and switch concourse escalators to exit-only`
+      : `Slow inbound platform escalators at ${st.name} when next-train ETA exceeds ${Math.max(3, nextTrainEtaMin)} min`;
+    const marshalDeployment = isCritical
+      ? `Deploy 6 platform marshals at ${st.name} interchange stairs and yellow safety line`
+      : `Stage 3 crowd marshals at ${st.name} central stairwells to balance end-coach boarding`;
+    const bilingualAdvisory = {
+      en: `${st.name} Station (${st.density.toFixed(2)} p/m²): ${
+        isCritical
+          ? "Critical platform load. Please use alternate interchange gates and wait on concourse."
+          : "High platform load. Move toward front or rear coach zones."
+      }`,
+      hi: `${st.name} स्टेशन (${st.density.toFixed(2)} यात्री/वर्ग मीटर): ${
+        isCritical
+          ? "प्लेटफॉर्म पर अत्यधिक भीड़ है। कृपया वैकल्पिक इंटरचेंज द्वारों का उपयोग करें और कॉनकोर्स पर प्रतीक्षा करें।"
+          : "प्लेटफॉर्म पर भीड़ अधिक है। कृपया आगे या पीछे के कोच की ओर बढ़ें।"
+      }`,
+    };
+
+    return {
+      stationId: st.stationId,
+      stationName: st.name,
+      code: st.code,
+      density: st.density,
+      riskScore: st.riskScore,
+      nextTrainEtaMin,
+      severity: isCritical ? "critical" : "elevated",
+      gatePacing,
+      escalatorControl,
+      marshalDeployment,
+      bilingualAdvisory,
+    };
+  });
+
+  if (directives.length === 0) {
+    return {
+      requiresIntervention: false,
+      directives: [],
+      summary: "All stations at or below risk 65 and < 2.0 p/m²; standard gate and escalator flow maintained.",
+    };
+  }
+
+  const criticalCount = directives.filter((d) => d.severity === "critical").length;
+  const lead = directives[0];
+  return {
+    requiresIntervention: true,
+    directives,
+    summary: `${directives.length} high-risk/crowded stations (${criticalCount} critical) require gate pacing, escalator control, marshals, and EN/HI PA advisories; lead focus: ${lead.stationName} (risk ${lead.riskScore}/100, ${lead.density.toFixed(2)} p/m²).`,
+  };
+}
+
 export function buildFallbackOrchestration(
   stations: StationState[],
   scenario: ScenarioId,
@@ -207,6 +398,17 @@ export function buildFallbackOrchestration(
   const runId = `run-${now}`;
   const monitoring = evaluateMonitoring(stations);
   const predictions = evaluatePredictions(stations, scenario, historyByStation, now);
+  const overloadedIds = [
+    ...new Set([
+      ...monitoring.criticalStations.map((s) => s.stationId),
+      ...monitoring.crowdedStations.map((s) => s.stationId),
+      ...predictions
+        .filter((p) => p.firstCrowdedHorizonMin !== null)
+        .map((p) => p.stationId),
+    ]),
+  ];
+  const routing = evaluateRouting(stations, overloadedIds);
+  const safety = evaluateSafety(stations);
 
   if (monitoring.hotspots.length === 0) {
     const emptyMsg: AgentMessage = {
@@ -224,7 +426,15 @@ export function buildFallbackOrchestration(
         headline: "Awaiting Station Telemetry",
         summary: "No stations present in telemetry payload.",
         actions: [],
-        jsonPayload: { runId, scenario, monitoring, predictions: [], actions: [] },
+        jsonPayload: {
+          runId,
+          scenario,
+          monitoring,
+          predictions: [],
+          routing,
+          safety,
+          actions: [],
+        },
         source: "fallback",
         status: "pending",
         timestamp: now + 100,
@@ -260,6 +470,21 @@ export function buildFallbackOrchestration(
           .join(", ")}.`
       : "No stations projected to breach 2.0 p/m² over the next 45 minutes.";
 
+  const leadDiversion = routing.diversions[0];
+  const leadSafety = safety.directives[0];
+
+  const routingReasoning = leadDiversion
+    ? `Evaluated ${routing.diversions.length} diversion corridors. ${
+        routing.usesMandiCentralBypass
+          ? "Activated Mandi House <-> Central Secretariat interchange bypass avoiding Rajiv Chowk. "
+          : ""
+      }${leadDiversion.corridor}: ${leadDiversion.diversionNames.join(" -> ")} boosts comfort by +${leadDiversion.comfortGain} (${leadDiversion.recommendedRoute.comfortScore}/100, +${Math.max(0, leadDiversion.travelDeltaMin)} min).`
+    : `Evaluated Delhi Metro graph corridors; no overloaded hubs require diversion at this time.`;
+
+  const safetyReasoning = leadSafety
+    ? `Flagged ${safety.directives.length} stations (risk > ${SAFETY_RISK_THRESHOLD} or density >= ${CROWDED_THRESHOLD_DENSITY} p/m²). ${leadSafety.gatePacing}; ${leadSafety.escalatorControl}; ${leadSafety.marshalDeployment}. Bilingual EN/HI advisory queued ("${leadSafety.bilingualAdvisory.en}").`
+    : `All ${stations.length} stations remain within risk <= ${SAFETY_RISK_THRESHOLD} and density < ${CROWDED_THRESHOLD_DENSITY} p/m²; standard gate, escalator, and marshal posture maintained.`;
+
   const steps: { role: AgentRole; reasoning: string; summary: string }[] = [
     {
       role: "Monitoring",
@@ -273,18 +498,18 @@ export function buildFallbackOrchestration(
     },
     {
       role: "Routing",
-      reasoning: `Evaluated interchange alternatives. Diverting cross-line commuters away from ${primary.name} via Mandi House ↔ Central Secretariat saves ~28% platform dwell load.`,
-      summary: `Activate passenger app advisory promoting Least-crowded bypass corridors.`,
+      reasoning: routingReasoning,
+      summary: routing.summary,
     },
     {
       role: "Safety",
-      reasoning: `Evaluated platform risk (${primary.riskScore}/100) and headway ETA (${primary.platforms[0]?.nextTrainEtaMin ?? 3} min). Gate inflow throttling by 20% keeps density below Critical 3.5 p/m².`,
-      summary: `Deploy platform marshals at ${primary.name} and broadcast bilingual EN/HI boarding guidance.`,
+      reasoning: safetyReasoning,
+      summary: safety.summary,
     },
     {
       role: "Orchestrator",
       reasoning: `Consolidated 4 specialist outputs into coordinated mitigation plan targeting ${primary.name} (peak +${primaryPred.peakHorizonMin}m @ ${primaryPred.peakDensity.toFixed(2)} p/m²) and ${secondary.name}.`,
-      summary: `Execute 3-step crowd relief across gates, headway dispatch, and passenger rerouting.`,
+      summary: `Execute coordinated crowd relief across AFC gate pacing, escalator/marshal controls, interchange diversions, and EN/HI advisories.`,
     },
   ];
 
@@ -297,25 +522,55 @@ export function buildFallbackOrchestration(
     timestamp: now + idx * 300,
   }));
 
-  const actions = top.map((st, idx) => ({
-    targetStationId: st.stationId,
-    stationName: st.name,
-    action:
-      idx === 0
-        ? `Throttle AFC entry gates 20% at ${st.name} & inject extra short-loop rake`
-        : idx === 1
-        ? `Open auxiliary concourse exit & divert interchange flow from ${primary.name}`
-        : `Broadcast bilingual platform distribution advisory at ${st.name}`,
-    priority: (idx === 0 ? "high" : idx === 1 ? "medium" : "low") as
-      | "high"
-      | "medium"
-      | "low",
-  }));
+  const actions: AgentPlan["actions"] = [];
+  if (leadSafety) {
+    actions.push({
+      targetStationId: leadSafety.stationId,
+      stationName: leadSafety.stationName,
+      action: `${leadSafety.gatePacing}; ${leadSafety.escalatorControl}`,
+      priority: leadSafety.severity === "critical" ? "high" : "medium",
+    });
+  } else {
+    actions.push({
+      targetStationId: primary.stationId,
+      stationName: primary.name,
+      action: `Maintain normal gate pacing & pre-stage platform monitoring at ${primary.name}`,
+      priority: "low",
+    });
+  }
+
+  if (leadDiversion) {
+    actions.push({
+      targetStationId: secondary.stationId,
+      stationName: secondary.name,
+      action: routing.usesMandiCentralBypass
+        ? `Divert ${leadDiversion.corridor} via Mandi House <-> Central Secretariat bypassing Rajiv Chowk (+${leadDiversion.comfortGain} comfort)`
+        : `Promote ${leadDiversion.corridor} diversion via ${leadDiversion.diversionNames.join(" -> ")}`,
+      priority: routing.usesMandiCentralBypass || leadDiversion.comfortGain >= 10 ? "high" : "medium",
+    });
+  }
+
+  const tertiarySafety = safety.directives[1] ?? leadSafety;
+  if (tertiarySafety) {
+    actions.push({
+      targetStationId: tertiarySafety.stationId,
+      stationName: tertiarySafety.stationName,
+      action: `${tertiarySafety.marshalDeployment}; broadcast EN/HI advisory`,
+      priority: tertiarySafety.severity === "critical" ? "high" : "medium",
+    });
+  } else {
+    actions.push({
+      targetStationId: secondary.stationId,
+      stationName: secondary.name,
+      action: `Broadcast standard EN/HI carriage distribution advisory at ${secondary.name}`,
+      priority: "low",
+    });
+  }
 
   const plan: AgentPlan = {
     runId,
     headline: `Mitigate ${primary.status} Congestion at ${primary.name}`,
-    summary: `Orchestrator recommends immediate gate pacing at ${primary.name} (${primary.density.toFixed(2)} p/m², +${primaryPred.peakHorizonMin}m peak ${primaryPred.peakDensity.toFixed(2)} p/m²), interchange diversion via Mandi House / Central Secretariat, and bilingual passenger alerts.`,
+    summary: `Orchestrator recommends ${leadSafety ? `gate pacing & escalator/marshal controls at ${leadSafety.stationName}` : `baseline monitoring at ${primary.name}`} (+${primaryPred.peakHorizonMin}m peak ${primaryPred.peakDensity.toFixed(2)} p/m²), ${routing.usesMandiCentralBypass ? "Mandi House <-> Central Secretariat diversion bypassing Rajiv Chowk" : "crowd-weighted corridor balancing"}, and bilingual EN/HI passenger alerts.`,
     actions,
     jsonPayload: {
       runId,
@@ -335,6 +590,30 @@ export function buildFallbackOrchestration(
         firstCriticalHorizonMin: p.firstCriticalHorizonMin,
         horizons: p.horizons,
       })),
+      routing: {
+        usesMandiCentralBypass: routing.usesMandiCentralBypass,
+        bypassedHubNames: routing.bypassedHubNames,
+        diversions: routing.diversions.slice(0, 3).map((d) => ({
+          corridor: d.corridor,
+          diversionNames: d.diversionNames,
+          bypassedHubs: d.bypassedHubs,
+          travelDeltaMin: d.travelDeltaMin,
+          comfortGain: d.comfortGain,
+        })),
+      },
+      safety: {
+        requiresIntervention: safety.requiresIntervention,
+        directives: safety.directives.slice(0, 4).map((d) => ({
+          stationId: d.stationId,
+          severity: d.severity,
+          riskScore: d.riskScore,
+          density: d.density,
+          gatePacing: d.gatePacing,
+          escalatorControl: d.escalatorControl,
+          marshalDeployment: d.marshalDeployment,
+          bilingualAdvisory: d.bilingualAdvisory,
+        })),
+      },
       actions,
     },
     source: "fallback",
@@ -357,6 +636,9 @@ export async function runMultiAgentWithGemini(
 
   const monitoring = evaluateMonitoring(stations);
   const predictions = evaluatePredictions(stations, scenario, historyByStation, now);
+  const routing = evaluateRouting(stations);
+  const safety = evaluateSafety(stations);
+
   const snapshot = stations
     .map(
       (s) =>
@@ -366,6 +648,20 @@ export async function runMultiAgentWithGemini(
   const horizonSummary = predictions
     .slice(0, 5)
     .map((p) => formatHorizonTuple(p))
+    .join(" | ");
+  const routingSummary = routing.diversions
+    .slice(0, 3)
+    .map(
+      (d) =>
+        `${d.corridor}: ${d.diversionNames.join("->")} (bypass=[${d.bypassedHubs.join(",")}], +${d.comfortGain} comfort, +${d.travelDeltaMin}m)`
+    )
+    .join(" | ");
+  const safetySummary = safety.directives
+    .slice(0, 4)
+    .map(
+      (d) =>
+        `${d.stationName}(risk=${d.riskScore}, ${d.density}p/m2, ${d.severity}): ${d.gatePacing}; ${d.escalatorControl}; ${d.marshalDeployment}`
+    )
     .join(" | ");
 
   const prompt = `Coordinate 5 metro intelligence agents (${Object.keys(AGENT_PROMPT_TEMPLATES).join(", ")}) for Delhi Metro under scenario "${scenario}".
@@ -378,6 +674,8 @@ Agent role mandates:
 
 Live telemetry (${monitoring.totalHeadcount} total pax; ${monitoring.criticalStations.length} Critical >=3.5, ${monitoring.crowdedStations.length} Crowded >=2.0): ${snapshot}
 Computed 15/30/45-min forecasts: ${horizonSummary}
+Computed diversion routes: ${routingSummary || "None needed"}
+Computed safety directives (risk > ${SAFETY_RISK_THRESHOLD} or density >= ${CROWDED_THRESHOLD_DENSITY}): ${safetySummary || "All stations nominal"}
 
 Return strict JSON:
 {
