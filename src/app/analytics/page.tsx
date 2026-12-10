@@ -77,7 +77,7 @@ export default function AnalyticsPage() {
             <h2 className="text-sm font-semibold">Weekly Passenger Volume (Thousands)</h2>
           </div>
           <BarMetricChart
-            data={weekly as unknown as Record<string, string | number>[]}
+            data={weekly}
             xKey="date"
             yKey="totalPassengersK"
             name="Daily Riders (k)"

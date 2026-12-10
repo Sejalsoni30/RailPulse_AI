@@ -1,12 +1,12 @@
-import { DELHI_STATIONS } from "@/data/delhi-metro";
-import type { StationState } from "@/types/metro";
+import { DELHI_STATIONS } from "../data/delhi-metro";
+import type { StationState } from "../types/metro";
 
-export interface HistoricalTrendPoint {
+export type HistoricalTrendPoint = {
   date: string;
   avgDensity: number;
   peakDensity: number;
   totalPassengersK: number;
-}
+};
 
 export interface InterventionPoint {
   time: string;
