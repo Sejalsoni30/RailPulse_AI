@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsc --outDir .test-dist --module commonjs --moduleResolution node --target es2022 --esModuleInterop --skipLibCheck tests/metrics.test.ts tests/agents.test.ts && node --test .test-dist/tests/metrics.test.js .test-dist/tests/agents.test.js"
+    "test": "tsc --outDir .test-dist --module commonjs --moduleResolution node --target es2022 --esModuleInterop --skipLibCheck tests/metrics.test.ts tests/agents.test.ts tests/fallback.test.ts && node --test .test-dist/tests/metrics.test.js .test-dist/tests/agents.test.js .test-dist/tests/fallback.test.js"
   },
   "dependencies": {
     "@tensorflow-models/coco-ssd": "^2.2.3",
