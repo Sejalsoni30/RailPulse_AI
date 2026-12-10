@@ -1,7 +1,7 @@
-import { DELHI_STATIONS } from "@/data/delhi-metro";
-import { classifyCrowdStatus } from "@/lib/metrics";
-import type { HistoryPoint } from "@/lib/simulator";
-import type { ForecastPoint, ScenarioId, StationForecast, StationState } from "@/types/metro";
+import { DELHI_STATIONS } from "../data/delhi-metro";
+import { classifyCrowdStatus } from "./metrics";
+import type { HistoryPoint } from "./simulator";
+import type { ForecastPoint, ScenarioId, StationForecast, StationState } from "../types/metro";
 
 const HORIZONS: (15 | 30 | 45)[] = [15, 30, 45];
 
